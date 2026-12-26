@@ -42,6 +42,7 @@ const ASCII_FRAG = `
   uniform vec4 uEdgeSlots; // barra, traço, barra, contrabarra
   uniform vec3 uBg; uniform float uGlow; uniform float uEdge; uniform float uGain; uniform float uFill;
   uniform float uVignette;
+  uniform float uSat; uniform float uSatHi; uniform vec3 uDens; // v6: cor apagada do mundo e densidade pela luz
   uniform float uAlign; uniform vec2 uId0; uniform vec2 uLowN; uniform vec2 uX0;
   float hash(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
   // prende a amostra dentro da área desenhada (fora dela a textura tem sobra preta, que virava uma coluna de | na borda)
@@ -67,7 +68,12 @@ const ASCII_FRAG = `
     float h = hash(id - uShift);
     float slot = cls * uV + floor(h * uV);
     float e = length(vec2(lx, ly));
-    if (e > uEdge && cls > 1.0) {
+    bool edge = e > uEdge && cls > 1.0;
+    // v6: a luz decide a densidade. No escuro sobram poucas letras (espalhadas, sempre as mesmas
+    // no mundo, então não piscam ao andar); na luz a grade fica cheia. Bordas resistem mais.
+    float keep = mix(uDens.x, 1.0, smoothstep(uDens.y, uDens.z, b)) + (edge ? 0.35 : 0.0);
+    bool show = hash(id - uShift + vec2(31.7, 11.3)) < keep;
+    if (edge) {
       float a = atan(ly, lx); // direção do gradiente; a letra segue a borda (perpendicular)
       float k = mod(floor((a + 3.14159265) / 0.7853982 + 0.5), 4.0);
       slot = k < 0.5 ? uEdgeSlots.x : k < 1.5 ? uEdgeSlots.z : k < 2.5 ? uEdgeSlots.y : uEdgeSlots.w;
@@ -75,10 +81,13 @@ const ASCII_FRAG = `
     // letra ocupa ~90% da célula
     vec2 q = (cu - 0.5) * 1.08 + 0.5;
     float m = 0.0;
-    if (q.x > 0.0 && q.x < 1.0 && q.y > 0.0 && q.y < 1.0) m = texture2D(uAtlas, vec2((slot + q.x) / uN, q.y)).r;
+    if (show && q.x > 0.0 && q.x < 1.0 && q.y > 0.0 && q.y < 1.0) m = texture2D(uAtlas, vec2((slot + q.x) / uN, q.y)).r;
     float mx = max(max(col.r, col.g), max(col.b, 1e-4));
     vec3 gc = (col / mx) * mix(0.32, 1.25, b);
-    vec3 fill = uBg + col * uFill;
+    // mundo apagado: tira a cor (o que é muito claro, como lampião e janela, guarda um pouco do calor)
+    float sat = mix(uSat, uSatHi, smoothstep(0.65, 1.0, b));
+    gc = mix(vec3(lum(gc)), gc, sat);
+    vec3 fill = uBg + mix(vec3(lum(col)), col, sat) * uFill;
     vec3 o = mix(fill, gc, m);
     vec2 hu = p / uRes;
     if (uAlign > 0.5) hu = (p - uX0) / (uLowN * uCell);
@@ -96,6 +105,8 @@ export function createAsciiPipeline(THREE, renderer, atlas, opts = {}) {
     sub: 2, // amostras por letra (cada eixo) na textura pequena
     align: true, // textura pequena presa às células (sem isso as letras "fervem" quando a câmera anda)
     glow: 0.7, edge: 0.16, gain: 1.45, fill: 0.2, vignette: 0.2,
+    // v6: saturação do mundo (escuro e médio / muito claro) e densidade das letras pela luz
+    sat: 0.32, satHi: 0.55, densMin: 0.1, dens0: 0.18, dens1: 0.8,
     ...opts,
   };
   const bg = new THREE.Color(0, 0, 0);
@@ -122,6 +133,7 @@ export function createAsciiPipeline(THREE, renderer, atlas, opts = {}) {
       uEdgeSlots: { value: new THREE.Vector4(atlas.named.bar, atlas.named.dash, atlas.named.slash, atlas.named.back) },
       uBg: { value: new THREE.Vector3() }, uGlow: { value: P.glow }, uEdge: { value: P.edge }, uGain: { value: P.gain },
       uFill: { value: P.fill }, uVignette: { value: P.vignette },
+      uSat: { value: P.sat }, uSatHi: { value: P.satHi }, uDens: { value: new THREE.Vector3(P.densMin, P.dens0, P.dens1) },
       uAlign: { value: P.align ? 1 : 0 }, uId0: { value: new THREE.Vector2() }, uLowN: { value: new THREE.Vector2(1, 1) }, uX0: { value: new THREE.Vector2() },
     },
     vertexShader: QUAD_VERT, fragmentShader: ASCII_FRAG, depthTest: false, depthWrite: false,

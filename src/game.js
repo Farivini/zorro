@@ -71,7 +71,7 @@ export function createGame(opt) {
     uniform vec3 uHero; uniform vec3 uFocus; uniform vec2 uFade; uniform vec3 uBg; uniform float uTime;
     uniform float uHDR; uniform float uGlow;
     uniform float uCell; uniform float uMode; uniform vec2 uUVCells; uniform vec3 uBase; uniform vec3 uEmi;
-    uniform float uNoise; uniform float uShadow; uniform float uFill;
+    uniform float uNoise; uniform float uShadow; uniform float uFill; uniform float uSat;
     varying vec3 vLocal; varying vec3 vNL; varying vec3 vWorld; varying vec3 vNW; varying vec2 vUv;
     varying vec3 vMx; varying vec3 vMy; varying vec3 vMz;
     float hash(vec2 p){ return fract(sin(dot(p, vec2(127.1,311.7))) * 43758.5453); }
@@ -121,7 +121,10 @@ export function createGame(opt) {
       float m = (q.x > 0.0 && q.x < 1.0 && q.y > 0.0 && q.y < 1.0) ? texture2D(uAtlas, vec2((gi + q.x) / uN, q.y)).r : 0.0;
       float mx = max(max(col.r, col.g), max(col.b, 0.0001));
       vec3 gc = (col / mx) * mix(0.3, 1.3, clamp(b, 0.0, 1.0));
-      vec3 fill = uBg + col * uFill;
+      // v6: o mundo (guardas, cavalo, boneco) sai apagado; só a cor do herói fica forte (uSat alto)
+      float gl = dot(gc, vec3(0.3, 0.55, 0.15));
+      gc = max(mix(vec3(gl), gc, uSat), 0.0);
+      vec3 fill = uBg + max(mix(vec3(b), col, uSat), 0.0) * uFill;
       vec3 outc = mix(fill, gc, m);
       float fd = length(P.xz - uFocus.xz);
       float fade = 1.0 - smoothstep(uFade.x, uFade.y, fd);
@@ -144,6 +147,7 @@ export function createGame(opt) {
         uShadow: { value: o.shadow ? 1 : 0 },
         uFill: { value: o.fill == null ? 0.07 : o.fill },
         uGlow: { value: o.glow || 0 },
+        uSat: { value: o.sat == null ? 0.35 : o.sat },
       }),
       vertexShader: VERT,
       fragmentShader: FRAG,
@@ -215,7 +219,8 @@ export function createGame(opt) {
   scene.add(blob);
   const sword = rig.sword;
   const tipLocal = rig.tipLocal;
-  const capeM = mat({ uv: true, uvx: 10, uvy: 21, baseCol: [0.5, 0.47, 0.42], emi: [0.3, 0.3, 0.31], double: true, fill: 0.06, noise: 0.5 });
+  // v6: a capa carrega a cor do herói (laranja vivo, a mesma da faixa) contra o mundo apagado
+  const capeM = mat({ uv: true, uvx: 10, uvy: 21, baseCol: [1.0, 0.48, 0.12], emi: [0.52, 0.2, 0.04], double: true, fill: 0.1, noise: 0.45, sat: 1.4 });
   const loco = createLocomotion(THREE, { walkSpeed: 1.55, runSpeed: 4.0 });
   // chapéu mais firme (na referência ele quase não balança)
   loco.params.hatW = 22;

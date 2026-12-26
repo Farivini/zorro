@@ -75,7 +75,8 @@ export function createRig(THREE, mat, C, opts) {
   const rimM = mat({ cell: CR, baseCol: [0.8, 0.76, 0.7], emi: [0.82, 0.82, 0.84], fill: 0.3 });
   // o ÚNICO toque quente: faixa na cintura, fivela, pontas da faixa, guarda da espada
   const CW = cJ * 0.8;
-  const warmM = mat({ cell: CW, baseCol: [1.0, 0.62, 0.22], emi: [0.42, 0.22, 0.05], fill: 0.12, noise: 0.3, double: true });
+  // v6: é a cor do herói contra um mundo apagado: saturada de propósito (sat > 1 reforça a cor)
+  const warmM = mat({ cell: CW, baseCol: [1.0, 0.42, 0.08], emi: [0.55, 0.17, 0.02], fill: 0.14, noise: 0.3, double: true, sat: 1.5 });
   // lâmina (game.js acende no corte via uGlow)
   const bladeM = mat({ cell: 0.05, baseCol: [0.9, 0.95, 1.1], emi: [0.5, 0.53, 0.6], fill: 0.4 });
 

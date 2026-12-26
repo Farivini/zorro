@@ -1,14 +1,21 @@
 // Esqueleto do mascarado: juntas (THREE.Group) com as peças presas a elas.
 // Convenções no CONTRATO.md. mat(o) cria o material de letras do game.js.
 //
-// v3 (silhueta do vídeo de referência): sobretudo longo em sino até quase o
-// chão, gola alta, chapéu de aba larga com anel claro na borda, figura clara
-// e densa (letras pequenas). Os nomes e posições das juntas não mudaram.
+// v4 (figurino próprio, capa-e-espada da Califórnia colonial, claro com um
+// único destaque laranja): jaqueta curta (bolero) aberta na frente sobre a
+// camisa clara, faixa laranja na cintura com pontas soltas, calça justa
+// escura, bota de cano alto com anel claro na boca, luvas com punho, chapéu
+// de aba plana com anel claro, máscara com pontas soltas atrás da cabeça,
+// espada com guarda em concha. Os nomes e posições das juntas não mudaram.
+//
+// Peças com mola (pontas da faixa e da máscara): ficam em pivôs expostos em
+// rig.sashPivot e rig.maskPivot; quem balança é a locomoção (L.pose), com dt.
+// Cada pivô leva { len, restX, restZ, minX, maxX, minZ, maxZ } em userData.
 //
 // Truque das letras: o shader divide cada malha em células de `cell` metros
-// no espaço LOCAL da geometria, começando em 0. Peças finas (lâmina, anel)
-// são deslocadas na geometria e compensadas na posição da malha para que
-// uma fileira de letras caia inteira dentro delas.
+// no espaço LOCAL da geometria, começando em 0. Peças finas (lâmina, anéis,
+// pontas) são deslocadas na geometria e compensadas na posição da malha para
+// que uma fileira (ou coluna) de letras caia inteira dentro delas.
 
 export function createRig(THREE, mat, C) {
   const G = () => new THREE.Group();
@@ -21,27 +28,50 @@ export function createRig(THREE, mat, C) {
   // perfil de torno: lista [raio, y] de baixo para cima
   const lathe = (prof, seg, phiStart, phiLen) =>
     new THREE.LatheGeometry(prof.map(([r, y]) => new THREE.Vector2(r, y)), seg, phiStart || 0, phiLen == null ? Math.PI * 2 : phiLen);
+  // anel deitado (letras em pé na lateral) com altura h, alinhado a UMA fileira de
+  // células de tamanho cell: a geometria vai para y ∈ [(cell-h)/2, (cell+h)/2].
+  // Devolve a malha já compensada para o anel ficar centrado em y.
+  const ring = (parent, r, h, m, cell, y) => {
+    const g = new THREE.TorusGeometry(r, h / 2, 6, Math.max(20, Math.round(r * 110)));
+    g.rotateX(Math.PI / 2);
+    g.translate(0, cell / 2, 0);
+    return add(parent, g, m, 0, y - cell / 2, 0);
+  };
+  // tira fina pendurada para -y a partir do pivô, com largura = 1 coluna de células
+  const strip = (parent, len, cell, m, x, z, rz) => {
+    const w = cell * 0.9;
+    const g = new THREE.BoxGeometry(w, len, 0.018);
+    g.translate(cell / 2, -len / 2, 0); // x ∈ [0.05c, 0.95c]: coluna inteira
+    const me = add(parent, g, m, x - cell / 2, 0, z);
+    me.rotation.z = rz || 0;
+    return me;
+  };
 
   // ---------- materiais (poucos e reusados) ----------
   // letra do corpo menor que a do cenário: figura densa. C (padrão 0.095) é a
-  // referência do game.js; o corpo usa ~0.58·C (≈ 0.055 m).
-  const cB = C * 0.62;
-  // sobretudo: claro (branco azulado). emi dá um piso de brilho para o lado
-  // na sombra ainda virar letra (s, z, +) em vez de sumir; noise mistura S/s/Z.
-  const coatM = mat({ cell: cB, baseCol: [0.5, 0.47, 0.42], emi: [0.43, 0.43, 0.44], fill: 0.06, noise: 0.55, double: true });
-  // calça e botas: um pouco mais escuras que o casaco, ainda legíveis
-  const bootM = mat({ cell: cB, baseCol: [0.5, 0.52, 0.6], emi: [0.12, 0.12, 0.15], fill: 0.1, noise: 0.3 });
-  // rosto e mãos
-  const skinM = mat({ cell: cB * 0.8, baseCol: [0.85, 0.8, 0.78], emi: [0.15, 0.14, 0.14], fill: 0.1 });
-  // máscara: faixa escura sobre os olhos
-  const maskM = mat({ cell: cB * 0.7, base: 0.15, emi: [0.03, 0.03, 0.05], fill: 0.03 });
+  // referência do game.js; a jaqueta usa ~0.58·C (≈ 0.055 m).
+  const cJ = C * 0.58;
+  // jaqueta (bolero) e mangas: claro (branco azulado). emi dá um piso de brilho
+  // para o lado na sombra ainda virar letra; noise mistura S/s/Z.
+  const coatM = mat({ cell: cJ, baseCol: [0.5, 0.47, 0.42], emi: [0.33, 0.33, 0.35], fill: 0.06, noise: 0.55, double: true });
+  // camisa: mais clara e de letra mais miúda que a jaqueta (não funde com ela)
+  const shirtM = mat({ cell: 0.045, baseCol: [0.85, 0.84, 0.82], emi: [0.5, 0.5, 0.52], fill: 0.08, noise: 0.25 });
+  // calça justa e luvas: escuras, ainda legíveis
+  const bootM = mat({ cell: cJ * 0.9, baseCol: [0.44, 0.45, 0.52], emi: [0.25, 0.25, 0.3], fill: 0.08, noise: 0.3 });
+  // rosto
+  const skinM = mat({ cell: cJ * 0.8, baseCol: [0.85, 0.8, 0.78], emi: [0.15, 0.14, 0.14], fill: 0.1 });
+  // máscara (e fita do chapéu): faixa escura. Célula 0.06 = a faixa de 0.055 cabe numa fileira só
+  const CM = 0.06;
+  const maskM = mat({ cell: CM, base: 0.15, emi: [0.03, 0.03, 0.05], fill: 0.03, double: true });
   const eyeM = mat({ cell: 0.03, base: 0.0, emi: [1.2, 1.2, 1.25], fill: 0.9, glow: 0.8 });
-  // chapéu: copa e aba média (miolo da aba mais apagado, como no vídeo)
-  const hatM = mat({ cell: cB, baseCol: [0.38, 0.39, 0.45], emi: [0.13, 0.13, 0.16], fill: 0.04, noise: 0.5, double: true });
-  // anel da borda da aba: letras claras e nítidas
-  const rimM = mat({ cell: 0.04, baseCol: [0.8, 0.76, 0.7], emi: [0.82, 0.82, 0.84], fill: 0.3 });
-  // toque quente: faixa na cintura, fivela, pontas da faixa, guarda da espada
-  const warmM = mat({ cell: cB * 0.8, baseCol: [1.0, 0.62, 0.22], emi: [0.42, 0.22, 0.05], fill: 0.12, noise: 0.3 });
+  // chapéu e botas: couro/feltro médio-escuro (miolo da aba mais apagado, como no vídeo)
+  const hatM = mat({ cell: cJ, baseCol: [0.38, 0.39, 0.45], emi: [0.15, 0.15, 0.18], fill: 0.04, noise: 0.5, double: true });
+  // anéis claros (borda da aba, boca das botas): letras claras e nítidas
+  const CR = 0.04;
+  const rimM = mat({ cell: CR, baseCol: [0.8, 0.76, 0.7], emi: [0.82, 0.82, 0.84], fill: 0.3 });
+  // o ÚNICO toque quente: faixa na cintura, fivela, pontas da faixa, guarda da espada
+  const CW = cJ * 0.8;
+  const warmM = mat({ cell: CW, baseCol: [1.0, 0.62, 0.22], emi: [0.42, 0.22, 0.05], fill: 0.12, noise: 0.3, double: true });
   // lâmina (game.js acende no corte via uGlow)
   const bladeM = mat({ cell: 0.05, baseCol: [0.9, 0.95, 1.1], emi: [0.5, 0.53, 0.6], fill: 0.4 });
 
@@ -53,33 +83,42 @@ export function createRig(THREE, mat, C) {
   const pelvis = (rig.pelvis = G());
   pelvis.position.set(0, 0.95, 0);
   root.add(pelvis);
+  // assento da calça (no pelvis): liga as coxas à cintura
+  const seat = add(pelvis, lathe([[0.15, -0.13], [0.18, -0.06], [0.185, 0.02], [0.18, 0.1]], 14), bootM);
+  seat.scale.z = 0.8;
 
   const spine = (rig.spine = G());
   spine.position.set(0, 0.12, 0);
   pelvis.add(spine);
-  // cintura do casaco (no spine): de pelvis+0.02 até pelvis+0.46
-  const waist = add(spine, lathe([[0.2, -0.1], [0.185, 0.04], [0.19, 0.2], [0.215, 0.34]], 16), coatM);
-  waist.scale.z = 0.78;
-  // faixa quente na cintura + fivela + pontas penduradas do lado esquerdo
-  const sashGeo = lathe([[0.205, -0.045], [0.212, 0.0], [0.205, 0.045]], 16);
-  const sash = add(spine, sashGeo, warmM, 0, 0.0, 0);
+  // camisa (no spine): da faixa até o peito, por dentro da jaqueta
+  const shirt = add(spine, lathe([[0.175, -0.08], [0.18, 0.08], [0.192, 0.24], [0.2, 0.36]], 14), shirtM);
+  shirt.scale.z = 0.74;
+  // faixa quente na cintura (0.13 m de altura) + fivela
+  const sash = add(spine, lathe([[0.195, -0.105], [0.205, -0.04], [0.198, 0.025]], 16), warmM);
   sash.scale.z = 0.8;
-  add(spine, new THREE.BoxGeometry(0.07, 0.07, 0.03), warmM, 0, 0.0, 0.17);
-  const tails = G();
-  tails.position.set(0.16, -0.02, 0.06);
-  tails.rotation.z = 0.12;
-  spine.add(tails);
-  add(tails, new THREE.BoxGeometry(0.05, 0.3, 0.02), warmM, 0, -0.15, 0);
-  add(tails, new THREE.BoxGeometry(0.045, 0.24, 0.02), warmM, 0.045, -0.13, -0.02).rotation.z = -0.15;
+  add(spine, new THREE.BoxGeometry(0.06, 0.07, 0.03), warmM, 0, -0.04, 0.16);
+  // pontas da faixa: pivô no lado esquerdo do quadril, mola na locomoção
+  const sashPiv = (rig.sashPivot = G());
+  sashPiv.position.set(0.17, -0.09, 0.05);
+  sashPiv.userData = { len: 0.4, restX: 0.0, restZ: 0.14, minX: -0.9, maxX: 0.9, minZ: 0.06, maxZ: 1.0 };
+  spine.add(sashPiv);
+  strip(sashPiv, 0.4, CW, warmM, 0.0, 0.0, 0);
+  strip(sashPiv, 0.33, CW, warmM, 0.03, -0.02, -0.1);
 
   const chest = (rig.chest = G());
   chest.position.set(0, 0.3, 0);
   spine.add(chest);
-  // peito e ombros do casaco (no chest): sobe de 0.215 até ombros 0.27 e fecha no pescoço
-  const torso = add(chest, lathe([[0.2, -0.08], [0.225, 0.06], [0.255, 0.17], [0.235, 0.235], [0.15, 0.27], [0.1, 0.28]], 16), coatM);
-  torso.scale.z = 0.7;
-  // gola alta: cone aberto que alarga para cima, em volta do pescoço e queixo
-  add(chest, lathe([[0.105, 0.2], [0.115, 0.3], [0.14, 0.4], [0.16, 0.45]], 14), coatM);
+  // jaqueta curta (bolero): termina na cintura alta (y −0.08 do peito) e é
+  // ABERTA na frente (~0.10 m), mostrando a camisa. phi = 0 aponta +z (frente).
+  const gap = 0.5; // rad de abertura (≈ 0.10 m no raio do peito)
+  const jacket = add(
+    chest,
+    lathe([[0.212, -0.08], [0.228, 0.06], [0.255, 0.17], [0.235, 0.235], [0.15, 0.27], [0.105, 0.28]], 18, gap / 2, Math.PI * 2 - gap),
+    coatM
+  );
+  jacket.scale.z = 0.7;
+  // gola baixa em pé
+  add(chest, lathe([[0.105, 0.2], [0.11, 0.27], [0.125, 0.31]], 14), coatM);
 
   const neck = (rig.neck = G());
   neck.position.set(0, 0.22, 0);
@@ -91,44 +130,57 @@ export function createRig(THREE, mat, C) {
   neck.add(head);
   const skull = add(head, new THREE.SphereGeometry(0.115, 14, 10), skinM, 0, 0.02, 0);
   skull.scale.set(0.95, 1.08, 1.0);
-  // máscara: faixa larga na altura dos olhos
-  add(head, new THREE.CylinderGeometry(0.122, 0.122, 0.065, 16, 1, true), maskM, 0, 0.045, 0);
+  // máscara: faixa de 0.055 m nos olhos, numa fileira só de letras
+  {
+    const g = new THREE.CylinderGeometry(0.123, 0.123, 0.055, 18, 1, true);
+    g.translate(0, CM / 2, 0);
+    add(head, g, maskM, 0, 0.045 - CM / 2, 0);
+  }
   [-1, 1].forEach((s) => add(head, new THREE.SphereGeometry(0.018, 6, 5), eyeM, s * 0.045, 0.047, 0.115));
+  // pontas da máscara: soltas atrás da cabeça, pivô com mola
+  const maskPiv = (rig.maskPivot = G());
+  maskPiv.position.set(0, 0.045, -0.118);
+  maskPiv.userData = { len: 0.16, restX: 0.3, restZ: 0.0, minX: 0.12, maxX: 1.4, minZ: -0.7, maxZ: 0.7 };
+  head.add(maskPiv);
+  strip(maskPiv, 0.16, CM, maskM, -0.02, 0, 0.12);
+  strip(maskPiv, 0.14, CM, maskM, 0.025, -0.004, -0.14);
 
   // ---------- chapéu ----------
   const hat = (rig.hat = G());
   hat.position.set(0, 0.1, 0);
   hat.rotation.x = -0.08;
   head.add(hat);
-  // aba larga e redonda, levemente caída na borda (raio 0.39 ≈ largura do corpo com os braços)
-  add(hat, lathe([[0.39, -0.03], [0.3, 0.0], [0.17, 0.028], [0.14, 0.035]], 28), hatM);
-  // anel claro da borda (geometria já deitada: letras em pé na lateral)
-  const ringGeo = new THREE.TorusGeometry(0.39, 0.024, 6, 36);
-  ringGeo.rotateX(Math.PI / 2);
-  // células de 0.04 a partir de 0: desloca para o anel cair numa fileira só
-  ringGeo.translate(0, 0.02, 0);
-  add(hat, ringGeo, rimM, 0, -0.05, 0);
-  // copa baixa e arredondada + fita
-  add(hat, lathe([[0.15, 0.02], [0.155, 0.12], [0.13, 0.19], [0.06, 0.215], [0.0, 0.22]], 16), hatM);
-  add(hat, new THREE.CylinderGeometry(0.158, 0.158, 0.045, 16, 1, true), maskM, 0, 0.05, 0);
+  // aba plana, raio 0.30, sem caimento
+  add(hat, lathe([[0.3, 0.0], [0.2, 0.004], [0.11, 0.006]], 30), hatM);
+  // anel claro da borda, raio 0.30, numa fileira de letras
+  ring(hat, 0.3, 0.026, rimM, CR, 0.0);
+  // copa reta e baixa, topo plano + fita escura
+  add(hat, new THREE.CylinderGeometry(0.112, 0.115, 0.1, 18), hatM, 0, 0.05, 0);
+  {
+    const g = new THREE.CylinderGeometry(0.118, 0.118, 0.03, 18, 1, true);
+    g.translate(0, CM / 2, 0);
+    add(hat, g, maskM, 0, 0.022 - CM / 2, 0);
+  }
 
-  // ---------- braços (mangas do casaco) ----------
+  // ---------- braços (mangas da jaqueta + luvas com punho) ----------
   function arm(side, key) {
     const sh = G();
     sh.position.set(side * 0.27, 0.2, 0);
     chest.add(sh);
-    add(sh, new THREE.SphereGeometry(0.088, 10, 8), coatM, 0, -0.01, 0);
-    add(sh, new THREE.CylinderGeometry(0.082, 0.07, 0.36, 10, 1, true), coatM, 0, -0.17, 0);
+    add(sh, new THREE.SphereGeometry(0.085, 10, 8), coatM, 0, -0.01, 0);
+    add(sh, new THREE.CylinderGeometry(0.078, 0.066, 0.36, 10, 1, true), coatM, 0, -0.17, 0);
     const el = G();
     el.position.set(0, -0.34, 0);
     sh.add(el);
-    add(el, new THREE.SphereGeometry(0.07, 8, 6), coatM, 0, 0, 0);
-    // antebraço com punho largo (manga alarga no fim)
-    add(el, new THREE.CylinderGeometry(0.075, 0.062, 0.3, 10, 1, true), coatM, 0, -0.15, 0);
+    add(el, new THREE.SphereGeometry(0.066, 8, 6), coatM, 0, 0, 0);
+    add(el, new THREE.CylinderGeometry(0.066, 0.052, 0.3, 10, 1, true), coatM, 0, -0.15, 0);
     const wr = G();
     wr.position.set(0, -0.32, 0);
     el.add(wr);
-    add(wr, new THREE.SphereGeometry(0.05, 8, 6), skinM, 0, -0.03, 0);
+    // punho da luva: cone de 0.08 m (raio 0.06 → 0.045), cobre o fim da manga
+    add(wr, new THREE.CylinderGeometry(0.06, 0.045, 0.08, 10, 1, true), bootM, 0, 0.03, 0);
+    // mão enluvada
+    add(wr, new THREE.SphereGeometry(0.05, 8, 6), bootM, 0, -0.035, 0);
     rig['shoulder' + key] = sh;
     rig['elbow' + key] = el;
     rig['wrist' + key] = wr;
@@ -139,68 +191,41 @@ export function createRig(THREE, mat, C) {
   // ---------- espada no pulso direito: lâmina ao longo de -y ----------
   const sword = (rig.sword = G());
   rig.wristR.add(sword);
-  add(sword, new THREE.BoxGeometry(0.05, 0.16, 0.05), bootM, 0, -0.04, 0);
-  add(sword, new THREE.BoxGeometry(0.24, 0.045, 0.05), warmM, 0, -0.13, 0);
+  add(sword, new THREE.BoxGeometry(0.045, 0.15, 0.045), bootM, 0, -0.04, 0);
+  // guarda em concha: meia esfera com a cúpula virada para a lâmina
+  {
+    const g = new THREE.SphereGeometry(0.06, 12, 5, 0, Math.PI * 2, 0, Math.PI / 2);
+    g.rotateX(Math.PI);
+    add(sword, g, warmM, 0, -0.1, 0);
+  }
   // lâmina com exatamente uma coluna de letras (largura = célula 0.05)
   const bladeGeo = new THREE.BoxGeometry(0.05, 0.95, 0.022);
   bladeGeo.translate(0.025, 0, 0);
   add(sword, bladeGeo, bladeM, -0.025, -0.62, 0);
   rig.tipLocal = new THREE.Vector3(0, -1.08, 0);
 
-  // ---------- pernas ----------
+  // ---------- pernas: calça justa + bota de cano alto ----------
   function leg(side, key) {
     const hip = G();
     hip.position.set(side * 0.12, -0.02, 0);
     pelvis.add(hip);
-    add(hip, new THREE.CylinderGeometry(0.085, 0.072, 0.44, 8), bootM, 0, -0.22, 0);
+    add(hip, new THREE.CylinderGeometry(0.068, 0.054, 0.44, 10), bootM, 0, -0.22, 0);
     const kn = G();
     kn.position.set(0, -0.44, 0);
     hip.add(kn);
-    // bota de cano alto, boca larga
-    add(kn, new THREE.CylinderGeometry(0.085, 0.068, 0.42, 10), bootM, 0, -0.22, 0);
+    // cano de 0.40 m, boca aberta (raio 0.09) com anel claro de 0.03 m
+    add(kn, new THREE.CylinderGeometry(0.09, 0.06, 0.4, 12, 1, true), hatM, 0, -0.24, 0);
+    ring(kn, 0.088, 0.03, rimM, CR, -0.045);
     const an = G();
     an.position.set(0, -0.44, 0);
     kn.add(an);
-    add(an, new THREE.BoxGeometry(0.13, 0.08, 0.26), bootM, 0, -0.02, 0.06);
+    add(an, new THREE.BoxGeometry(0.11, 0.075, 0.25), hatM, 0, -0.015, 0.055);
     rig['hip' + key] = hip;
     rig['knee' + key] = kn;
     rig['ankle' + key] = an;
   }
   leg(-1, 'R');
   leg(1, 'L');
-
-  // ---------- saia do sobretudo (sino até quase o chão) ----------
-  // Duas metades (direita/esquerda) presas no pelvis por um pivô no eixo do
-  // quadril. O pivô copia uma FRAÇÃO da rotação da coxa do mesmo lado (sem
-  // mexer nas juntas): o pano acompanha o passo sem virar placa dura, e a
-  // frente abre mostrando as botas quando as pernas se afastam.
-  const SK = { top: 0.14, bot: -0.9, r0: 0.205, r1: 0.33, gapF: 0.24, gapB: 0.04, follow: 0.7, followZ: 0.6 };
-  const skirtProf = [];
-  for (let i = 0; i <= 6; i++) {
-    const t = i / 6; // 0 = barra, 1 = topo
-    const y = SK.bot + (SK.top - SK.bot) * t;
-    const r = SK.r0 + (SK.r1 - SK.r0) * Math.pow(1 - t, 1.5);
-    skirtProf.push([r, y + 0.02]); // +0.02: eixo do quadril fica em y=-0.02
-  }
-  // phi = 0 aponta +z (frente); x = sin(phi) → esquerda (+x) em (0, π)
-  const halfLen = Math.PI - SK.gapF / 2 - SK.gapB / 2;
-  function skirtHalf(side, hipJ) {
-    const piv = G();
-    piv.position.set(0, -0.02, 0);
-    pelvis.add(piv);
-    const start = side > 0 ? SK.gapF / 2 : Math.PI + SK.gapB / 2;
-    const m = add(piv, lathe(skirtProf, 10, start, halfLen), coatM);
-    m.scale.z = 0.86;
-    // pivô dirigido: lê a coxa na hora de montar as matrizes (antes do render)
-    piv.updateMatrix = function () {
-      this.rotation.x = hipJ.rotation.x * SK.follow;
-      this.rotation.z = hipJ.rotation.z * SK.followZ;
-      THREE.Object3D.prototype.updateMatrix.call(this);
-    };
-    return piv;
-  }
-  skirtHalf(-1, rig.hipR);
-  skirtHalf(1, rig.hipL);
 
   // a capa de pano (game.js) prende no peito
   rig.capeAnchorParent = chest;

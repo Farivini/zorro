@@ -38,7 +38,9 @@ try {
 } catch (e) { /* segue com a fonte do sistema */ }
 
 // ---------- brilho (bloom) ----------
-let fxOn = params.get('fx') !== '0' && localStorage.getItem('zorro.fx') !== '0';
+let savedFx = null;
+try { savedFx = localStorage.getItem('zorro.fx'); } catch (e) { /* storage bloqueado */ }
+let fxOn = params.get('fx') !== '0' && savedFx !== '0';
 
 const opt = {
   THREE,

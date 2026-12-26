@@ -557,6 +557,7 @@ export function createGame(opt) {
   let started = false;
 
   function update(dtRaw) {
+    if (!(dtRaw > 0)) return; // quadro sem tempo (o rAF pode repetir o horário)
     const dt = Math.min(dtRaw, 1 / 30);
     time += dt;
     G.uTime.value = time;

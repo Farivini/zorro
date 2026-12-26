@@ -211,6 +211,7 @@ export function createLocomotion(THREE, opts) {
   // ---------------------------------------------------------------------------------------------
   L.update = function (dt, input, ctx) {
     dt = clamp(dt || 0, 0, 0.1);
+    if (dt <= 0) return { vx: 0, vz: 0 }; // quadro sem tempo: não integra (evita NaN)
     input = input || {};
     ctx = ctx || {};
     const right = ctx.screenRight || { x: 1, z: 0 };
@@ -434,6 +435,7 @@ export function createLocomotion(THREE, opts) {
 
   L.pose = function (rig, dt) {
     dt = clamp(dt || 0, 0, 0.1);
+    if (dt <= 0) return; // mantém a pose do quadro anterior
     const rest = rig.rest || { pelvisY: 0.95, hatX: -0.08 };
     if (!inited) {
       sPy.x = rest.pelvisY - 0.005;

@@ -317,7 +317,7 @@ export function createCombat(THREE, ctx) {
   }
   function heroContact(kind) {
     // guardas ficam no chão: golpe dado de cima de um telhado (ou alto no pulo) não alcança
-    if (hy > 0.6) return;
+    if (hy > 0.6) { if (kind === 3) counterTarget = null; return; }
     if (kind === 3) {
       const e = counterTarget;
       counterTarget = null;
@@ -705,6 +705,8 @@ export function createCombat(THREE, ctx) {
 
     heroInput(input);
     if (HS.hits !== heroHitsSeen) { heroHitsSeen = HS.hits; heroContact(HS.hitKind); }
+    // contra-ataque acabou (ou foi cancelado) sem acertar: solta o alvo para ele sair do cambaleio
+    if (counterTarget && !HS.counterActive) counterTarget = null;
     if (counterE && (now > counterUntil || !counterE.alive)) { counterE = null; counterUntil = -1e9; }
     director();
 

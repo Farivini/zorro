@@ -510,6 +510,8 @@ export function createGame(opt) {
   let heroState = 'ground';
   const MOUNT_T = 0.5;
   function nearHorse() {
+    // só do chão (do telhado ele sobe pulando na sela, não teleportado)
+    if (trav.pos.y > 0.5) return false;
     const mp = horse.mountPoint();
     return Math.hypot(state.x - mp.x, state.z - mp.z) < 1.3 || Math.hypot(state.x - horse.root.position.x, state.z - horse.root.position.z) < 1.6;
   }

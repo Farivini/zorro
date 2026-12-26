@@ -21,7 +21,9 @@ Na Vercel o projeto é detectado como Vite: build `npm run build`, saída `dist/
 - Teclado: WASD ou setas, Shift corre, espaço pula, J golpe, K defende, L esquiva, E monta, `+`/`-` ou roda do mouse dão zoom.
 - Botão `*`: liga e desliga o brilho das luzes (halo).
 
-Parâmetros na URL: `?fps=1` mostra fps e resolução, `?fx=0` começa sem brilho, `?dpr=1.5` fixa a resolução, `?vib=0` tira a vibração no acerto.
+Clima: chuva em traços de letras, relâmpago de tempos em tempos (a grade enche de letras) e poças com reflexo das luzes e do herói; pisar na poça solta um anel de pontos.
+
+Parâmetros na URL: `?chuva=0` tira a chuva e o relâmpago, `?raio=0` só o relâmpago, `?fps=1` mostra fps e resolução, `?fx=0` começa sem brilho, `?dpr=1.5` fixa a resolução, `?vib=0` tira a vibração no acerto.
 
 ## Como a imagem é feita
 
@@ -47,6 +49,7 @@ Parâmetros na URL: `?fps=1` mostra fps e resolução, `?fx=0` começa sem brilh
 - `src/anim/traverse.js`: poses de pulo, pouso, pendurado, subida e montado.
 - `src/traversal.js`: pulo, pouso nos telhados, agarrar beirada, subir.
 - `src/horse.js`: o cavalo (passo, trote, galope).
+- `src/weather.js`: chuva, relâmpago e poças.
 - `src/combat/combat.js`: guardas, diretor de ataques (um por vez), aparar, esquivar, contra-atacar.
 - `docs/CONTRATO-v5.md`: como as partes da v5 se encaixam.
 - `docs/CONTRATO.md`: convenções do esqueleto e dos módulos de animação.

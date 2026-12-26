@@ -46,6 +46,8 @@ const opt = {
   font: FONT,
   pixelRatio: 1,
   hdr: false,
+  rain: params.get('chuva') !== '0', // ?chuva=0 desliga chuva e relâmpago
+  lightning: params.get('raio') !== '0', // ?raio=0 só desliga o relâmpago
   onHit: (n, strong) => {
     hud.dummy = n; drawHud();
     $('slash').classList.add('hit');

@@ -12,6 +12,7 @@ import { createTraversal } from './traversal.js';
 import { createTraversePose } from './anim/traverse.js';
 import { createHorse } from './horse.js';
 import { createCombat } from './combat/combat.js';
+import { createWeather } from './weather.js';
 import { LAYER_ENV, LAYER_OCC } from './ascii/pipeline.js';
 
 // v2: uHDR liga o brilho (bloom) do pós-processamento. Com uHDR = 0 a
@@ -521,6 +522,30 @@ export function createGame(opt) {
     return Math.hypot(state.x - mp.x, state.z - mp.z) < 1.3 || Math.hypot(state.x - horse.root.position.x, state.z - horse.root.position.z) < 1.6;
   }
 
+  // ---------- v7: clima (chuva, relâmpago, poças) ----------
+  // luzes gerais do cenário: o relâmpago sobe a intensidade delas por um instante
+  const skyLights = [];
+  scene.traverse((o) => { if (o.isHemisphereLight || o.isDirectionalLight) skyLights.push({ l: o, base: o.intensity }); });
+  const moonBase = G.uMoonCol.value.clone(), ambBase = G.uAmb.value.clone();
+  // poças [x, z, meio eixo a, meio eixo b, giro]: praça, frente do boneco e rua das casas
+  const PUDDLES = [
+    [-1.3, 3.7, 1.5, 0.8, 0.3], [1.6, 1.0, 1.05, 0.62, -0.4], [-4.3, 2.2, 1.0, 0.6, 0.9],
+    [-9.9, 8.6, 1.5, 0.75, 1.4], [-9.5, 1.2, 1.1, 0.65, 1.2], [-10.3, 14.6, 1.2, 0.65, 1.6],
+  ];
+  const weather = createWeather(THREE, {
+    scene, envLayer: LAYER_ENV, G, pMat, GL, NL, screenRight, camDir,
+    groundY: (x, z, maxY) => trav.groundY(x, z, maxY),
+    puddles: opt.puddles === false ? [] : PUDDLES,
+    rain: opt.rain, lightning: opt.lightning,
+  });
+  let ringT = 0;
+  function puddleRing(x, z, power) {
+    for (let i = 0; i < 12; i++) {
+      const a = (i / 12) * Math.PI * 2;
+      emit({ x, y: 0.07, z, vx: Math.cos(a) * 1.5 * power, vy: 0, vz: Math.sin(a) * 1.5 * power, max: 0.55, size: 0.15, r: 0.5, gr: 0.6, b: 0.78, glyph: GL.dot, grav: 0 });
+    }
+  }
+
   // ---------- laco ----------
   const wind = new V3();
   let time = 0;
@@ -743,6 +768,27 @@ export function createGame(opt) {
       camTarget.z += (state.z + screenUp.z * lead - camTarget.z) * Math.min(1, dt * 4);
     }
     camTarget.y = ty;
+    // clima: chuva em volta da câmera, relâmpago, reflexo do herói nas poças
+    weather.update(dt, camTarget, { x: state.x, y: mountState ? 9 : hero.position.y, z: state.z });
+    {
+      const f = weather.flash;
+      for (const s of skyLights) s.l.intensity = s.base * (0.85 + 1.3 * f);
+      G.uMoonCol.value.copy(moonBase).multiplyScalar(0.9 + 1.4 * f);
+      G.uAmb.value.copy(ambBase).multiplyScalar(0.9 + 1.0 * f);
+      frameInfo.flash = f;
+    }
+    // anel de pontos quando ele (ou o cavalo) pisa numa poça
+    ringT -= dt;
+    if (ringT <= 0) {
+      const onFoot = !mountState && trav.state === 'ground' && hero.position.y < 0.1 && loco.speed > 0.4;
+      const onHorse = mountState === 'ride' && horse.speed > 0.6;
+      const rx = onHorse ? horse.root.position.x : state.x, rz = onHorse ? horse.root.position.z : state.z;
+      if ((onFoot || onHorse) && weather.puddleAt(rx, rz)) {
+        const sp = onHorse ? horse.speed : loco.speed;
+        puddleRing(rx, rz, 0.8 + Math.min(1, sp / 6) * 0.6);
+        ringT = Math.max(0.16, 0.42 - sp * 0.035);
+      }
+    }
     state.shake *= Math.exp(-dt * 14);
     applyCamera();
     G.uHero.value.set(state.x, 0, state.z);
@@ -824,6 +870,7 @@ export function createGame(opt) {
   }
 
   const frameInfo = {
+    flash: 0,
     get worldPerPx() { return state.worldPerPx || 0.02; },
     bg: { r: BG.r, g: BG.g, b: BG.b },
     bgLinear: { r: Math.pow(BG.r, 2.2), g: Math.pow(BG.g, 2.2), b: Math.pow(BG.b, 2.2) },
@@ -840,6 +887,6 @@ export function createGame(opt) {
     get canMount() { return !mountState && trav.state === 'ground' && nearHorse(); },
     get riding() { return mountState === 'ride'; },
     get fight() { return { ...fightStats, alive: combat.alive, engaged: combat.engaged, counterOpen: combat.counterOpen }; },
-    _debug: { hero, dummy, rig, loco, slash: slashA, trav, horse, combat, travPose },
+    _debug: { hero, dummy, rig, loco, slash: slashA, trav, horse, combat, travPose, weather },
   };
 }

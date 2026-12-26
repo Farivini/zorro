@@ -6,6 +6,9 @@
 import { createRig } from './rig.js';
 import { createLocomotion } from './anim/locomotion.js';
 import { createSlash } from './anim/slash.js';
+import { createAtlas } from './ascii/atlas.js';
+import { buildWorld } from './world.js';
+import { LAYER_ENV, LAYER_OCC } from './ascii/pipeline.js';
 
 // v2: uHDR liga o brilho (bloom) do pós-processamento. Com uHDR = 0 a
 // imagem sai igual à v1. Com uHDR = 1, só o que tem uGlow passa de 1.0.
@@ -14,37 +17,10 @@ export function createGame(opt) {
   const THREE = opt.THREE;
   const V3 = THREE.Vector3;
 
-  // ---------- atlas de letras ----------
-  const RAMP = [' ', '.', '`', ':', '-', '~', '=', '+', '*', 'x', 'o', '#', '%', '@'];
-  const EXTRA = ['*', '+', "'", '|'];
-  const GLYPHS = RAMP.concat(EXTRA);
-  const N = 18; // slots no atlas
-  const SLOT = 64;
-  const atlasCanvas = opt.makeCanvas(SLOT * N, SLOT);
-  const ac = atlasCanvas.getContext('2d');
-  ac.fillStyle = '#000';
-  ac.fillRect(0, 0, SLOT * N, SLOT);
-  ac.fillStyle = '#fff';
-  ac.textAlign = 'center';
-  ac.textBaseline = 'middle';
-  ac.font = '700 50px ' + (opt.font || 'monospace');
-  GLYPHS.forEach((g, i) => ac.fillText(g, i * SLOT + SLOT / 2, SLOT / 2 + 3));
-  const img = ac.getImageData(0, 0, SLOT * N, SLOT);
-  const data = new Uint8Array(SLOT * N * SLOT * 4);
-  // DataTexture: linha 0 = base da textura; o canvas comeca no topo, entao invertemos
-  for (let y = 0; y < SLOT; y++) {
-    for (let x = 0; x < SLOT * N; x++) {
-      const s = ((SLOT - 1 - y) * SLOT * N + x) * 4;
-      const d = (y * SLOT * N + x) * 4;
-      const v = img.data[s];
-      data[d] = v; data[d + 1] = v; data[d + 2] = v; data[d + 3] = 255;
-    }
-  }
-  const atlas = new THREE.DataTexture(data, SLOT * N, SLOT, THREE.RGBAFormat);
-  atlas.minFilter = THREE.LinearFilter;
-  atlas.magFilter = THREE.LinearFilter;
-  atlas.generateMipmaps = false;
-  atlas.needsUpdate = true;
+  // ---------- atlas de letras (compartilhado com o pipeline) ----------
+  const atlasInfo = createAtlas(THREE, opt.makeCanvas, opt.font);
+  const atlas = atlasInfo.texture;
+  const N = atlasInfo.N;
 
   // ---------- cores ----------
   // cor de fundo em valores de tela (o renderer sai em espaço linear, sem conversão)
@@ -57,7 +33,8 @@ export function createGame(opt) {
   const G = {
     uAtlas: { value: atlas },
     uN: { value: N },
-    uRampN: { value: RAMP.length },
+    uC: { value: atlasInfo.classes },
+    uV: { value: atlasInfo.variants },
     uMoonDir: { value: new V3(-0.45, 0.8, 0.35).normalize() },
     uMoonCol: { value: new V3(MOON.r, MOON.g, MOON.b) },
     uAmb: { value: new V3(0.16, 0.19, 0.27) },
@@ -84,7 +61,7 @@ export function createGame(opt) {
     }`;
 
   const FRAG = `
-    uniform sampler2D uAtlas; uniform float uN; uniform float uRampN;
+    uniform sampler2D uAtlas; uniform float uN; uniform float uC; uniform float uV;
     uniform vec3 uMoonDir; uniform vec3 uMoonCol; uniform vec3 uAmb;
     uniform vec4 uL[${NL}]; uniform vec3 uLC[${NL}];
     uniform vec3 uHero; uniform vec3 uFocus; uniform vec2 uFade; uniform vec3 uBg; uniform float uTime;
@@ -134,8 +111,10 @@ export function createGame(opt) {
       float nz = 1.0 + (hash(id + floor(vLocal.xz * 0.0)) - 0.5) * uNoise;
       vec3 col = light * uBase * nz + uEmi;
       float b = dot(col, vec3(0.3, 0.55, 0.15));
-      float gi = clamp(floor(pow(b, 0.8) * uRampN * 1.15), 0.0, uRampN - 1.0);
-      float m = texture2D(uAtlas, vec2((gi + cu.x) / uN, cu.y)).r;
+      float cls = clamp(floor(pow(b, 0.8) * uC * 1.1), 0.0, uC - 1.0);
+      float gi = cls * uV + floor(hash(id + 7.3) * uV);
+      vec2 q = (cu - 0.5) * 1.08 + 0.5;
+      float m = (q.x > 0.0 && q.x < 1.0 && q.y > 0.0 && q.y < 1.0) ? texture2D(uAtlas, vec2((gi + q.x) / uN, q.y)).r : 0.0;
       float mx = max(max(col.r, col.g), max(col.b, 0.0001));
       vec3 gc = (col / mx) * mix(0.3, 1.3, clamp(b, 0.0, 1.0));
       vec3 fill = uBg + col * uFill;
@@ -183,120 +162,25 @@ export function createGame(opt) {
   }
 
   // ---------- luzes quentes ----------
-  const lights = []; // {pos, r, col, base, flick}
-  function addLight(x, y, z, r, k, flick) {
-    if (lights.length >= NL - 1) return null; // ultimo slot fica para a faisca
-    const l = { pos: new V3(x, y, z), r, k, flick: flick || 0, seed: Math.random() * 10 };
+  // cada luz existe duas vezes: uma PointLight para o cenário (layer do cenário)
+  // e uma entrada nos uniforms do shader de letras do herói.
+  const lights = []; // {pos, r, k, flick, seed, pl}
+  function addLight(x, y, z, r, k, flick, color) {
+    if (lights.length >= NL - 1) return null; // último slot fica para a faísca
+    const pl = new THREE.PointLight(color || '#ff9a40', k * 16, r * 1.5, 1.5);
+    pl.position.set(x, y, z);
+    pl.layers.set(LAYER_ENV);
+    scene.add(pl);
+    const l = { pos: new V3(x, y, z), r, k, flick: flick || 0, seed: Math.random() * 10, pl, base: pl.intensity };
     lights.push(l);
     return l;
   }
+  // luz da faísca no cenário
+  const flashLight = new THREE.PointLight('#ff8a2a', 0, 6, 1.4);
+  flashLight.layers.set(LAYER_ENV);
+  scene.add(flashLight);
 
-  // ---------- chao ----------
-  const groundGeo = new THREE.PlaneGeometry(40, 40);
-  const ground = mesh(groundGeo, mat({ cell: 0.24, base: 0.18, noise: 0.8, shadow: true, fill: 0.03 }));
-  ground.rotation.x = -Math.PI / 2;
-
-  // ---------- casas ----------
-  const wallM = () => mat({ cell: 0.24, base: 0.42, noise: 0.22 });
-  const roofM = mat({ cell: 0.24, base: 0.36, noise: 0.35 });
-  const winM = mat({ cell: 0.22, base: 0.0, emi: [0.95, 0.5, 0.14], fill: 0.12, glow: 0.55 });
-  const doorM = mat({ cell: 0.3, base: 0.05, fill: 0.02 });
-
-  function archShape(w, h) {
-    const s = new THREE.Shape();
-    const r = w / 2;
-    s.moveTo(-r, 0);
-    s.lineTo(r, 0);
-    s.lineTo(r, h - r);
-    s.absarc(0, h - r, r, 0, Math.PI, false);
-    s.lineTo(-r, 0);
-    return new THREE.ShapeGeometry(s, 10);
-  }
-
-  const solids = []; // caixas para colisao {minx,maxx,minz,maxz}
-
-  // casa: centro (x,z), largura w (ao longo da fachada), profundidade d, altura h; face: direcao da fachada (+z ou +x)
-  function house(x, z, w, d, h, face, wins) {
-    const g = new THREE.Group();
-    g.position.set(x, 0, z);
-    if (face === 'x') g.rotation.y = Math.PI / 2; // fachada (+z local) olha para +x
-    scene.add(g);
-    mesh(new THREE.BoxGeometry(w, h, d), wallM(), 0, h / 2, 0, g);
-    // telhado de quatro aguas
-    const roof = new THREE.ConeGeometry(Math.SQRT1_2, 1, 4, 1);
-    roof.rotateY(Math.PI / 4);
-    roof.scale(w * 1.12, Math.min(w, d) * 0.45, d * 1.12);
-    mesh(roof, roofM, 0, h + Math.min(w, d) * 0.225, 0, g);
-    // janelas em arco e porta
-    (wins || []).forEach((wi) => {
-      const geo = wi.door ? archShape(1.1, 2.1) : archShape(0.8, 1.3);
-      const me = mesh(geo, wi.door ? doorM : winM, wi.x, wi.y, d / 2 + 0.02, g);
-      if (!wi.door && wi.light) addLight(x + (face === 'x' ? d / 2 + 0.9 : wi.x), wi.y + 0.6, z + (face === 'x' ? -wi.x : d / 2 + 0.9), 4.2, 0.55, 0.05);
-      return me;
-    });
-    const hw = face === 'x' ? d / 2 : w / 2, hd = face === 'x' ? w / 2 : d / 2;
-    solids.push({ minx: x - hw, maxx: x + hw, minz: z - hd, maxz: z + hd });
-  }
-
-  // fileira do fundo (norte, -z), fachadas para +z
-  house(-5.6, -9.6, 4.6, 4, 5.2, 'z', [{ x: -1.1, y: 2.6, light: true }, { x: 1.1, y: 2.6 }, { x: 0, y: 0, door: true }]);
-  house(-0.5, -10.1, 5.4, 5, 7, 'z', [{ x: -1.6, y: 4.2 }, { x: 0, y: 4.2, light: true }, { x: 1.6, y: 4.2 }, { x: -1.3, y: 0, door: true }, { x: 1.4, y: 1.0 }]);
-  house(4.3, -9.4, 4.2, 3.6, 4.6, 'z', [{ x: 0.6, y: 2.2, light: true }, { x: -1.0, y: 0, door: true }]);
-  house(8.8, -9.8, 4.8, 4.4, 6.2, 'z', [{ x: -1.2, y: 3.4 }, { x: 1.2, y: 3.4, light: true }, { x: 0, y: 0, door: true }]);
-  // fileira da esquerda (oeste, -x), fachadas para +x
-  house(-9.6, -4.6, 4.8, 4, 6, 'x', [{ x: 0.4, y: 3.4, light: true }, { x: -1.3, y: 0.0, door: true }]);
-  house(-9.4, 0.6, 5.2, 3.6, 4.4, 'x', [{ x: -1.2, y: 2.2 }, { x: 1.2, y: 2.2, light: true }]);
-  house(-9.8, 5.8, 4.8, 4.4, 5.6, 'x', [{ x: 0, y: 3.0 }, { x: 1.2, y: 0, door: true }]);
-  // torre no canto
-  {
-    mesh(new THREE.BoxGeometry(3.4, 9.5, 3.4), wallM(), -9.8, 4.75, -9.8);
-    const r = new THREE.ConeGeometry(2.6, 3.2, 4, 1);
-    r.rotateY(Math.PI / 4);
-    mesh(r, roofM, -9.8, 9.5 + 1.6, -9.8);
-    mesh(archShape(0.8, 1.4), winM, -9.8, 7.2, -8.08);
-    const w2 = mesh(archShape(0.8, 1.4), winM, -8.08, 7.2, -9.8);
-    w2.rotation.y = Math.PI / 2;
-    addLight(-7.6, 7.0, -7.6, 3.5, 0.4, 0.05);
-  }
-
-  // muro baixo nos lados de perto (nao tampa a camera)
-  const lowM = mat({ cell: 0.24, base: 0.32, noise: 0.3 });
-  mesh(new THREE.BoxGeometry(17, 0.6, 0.45), lowM, -0.5, 0.3, 7.7);
-  mesh(new THREE.BoxGeometry(0.45, 0.6, 17), lowM, 7.7, 0.3, -0.5);
-
-  // poco no meio da praca
-  const WELL = { x: 2.4, z: -2.6, r: 1.25 };
-  {
-    mesh(new THREE.CylinderGeometry(1.05, 1.15, 0.75, 28, 1, true), mat({ cell: 0.26, base: 0.75, noise: 0.3, double: true }), WELL.x, 0.375, WELL.z);
-    const top = mesh(new THREE.RingGeometry(0.8, 1.05, 28, 1), mat({ cell: 0.2, base: 0.85 }), WELL.x, 0.76, WELL.z);
-    top.rotation.x = -Math.PI / 2;
-    const water = mesh(new THREE.CircleGeometry(0.8, 28), mat({ cell: 0.22, baseCol: [0.25, 0.35, 0.6], fill: 0.05 }), WELL.x, 0.45, WELL.z);
-    water.rotation.x = -Math.PI / 2;
-    const post = mat({ cell: 0.14, base: 0.6 });
-    mesh(new THREE.BoxGeometry(0.14, 2.0, 0.14), post, WELL.x - 1.0, 1.0, WELL.z);
-    mesh(new THREE.BoxGeometry(0.14, 2.0, 0.14), post, WELL.x + 1.0, 1.0, WELL.z);
-    const bar = mesh(new THREE.CylinderGeometry(0.07, 0.07, 2.2, 8), post, WELL.x, 1.9, WELL.z);
-    bar.rotation.z = Math.PI / 2;
-  }
-
-  // lampioes
-  const lanternM = mat({ cell: 0.12, base: 0.0, emi: [1.0, 0.55, 0.15], fill: 0.2, glow: 1.0 });
-  const postM = mat({ cell: 0.12, base: 0.55 });
-  const LAMPS = [[-6.2, 5.6], [5.8, -6.4], [-6.4, -6.4]];
-  const lampLights = [];
-  LAMPS.forEach(([x, z]) => {
-    mesh(new THREE.CylinderGeometry(0.07, 0.1, 2.6, 8), postM, x, 1.3, z);
-    mesh(new THREE.BoxGeometry(0.34, 0.42, 0.34), lanternM, x, 2.8, z);
-    mesh(new THREE.ConeGeometry(0.3, 0.25, 4), postM, x, 3.15, z).rotation.y = Math.PI / 4;
-    lampLights.push(addLight(x, 2.8, z, 7.5, 0.9, 0.12));
-  });
-
-  // caixotes e barril
-  const crateM = mat({ cell: 0.2, base: 0.62, noise: 0.25 });
-  [[6.6, -6.9, 0.9], [7.0, -5.9, 0.7], [6.7, -6.8, 0.6, 0.9]].forEach(([x, z, s, y]) => {
-    mesh(new THREE.BoxGeometry(s, s, s), crateM, x, (y || 0) + s / 2, z).rotation.y = x;
-  });
-  mesh(new THREE.CylinderGeometry(0.4, 0.4, 0.95, 16), crateM, -6.9, 0.475, 2.6);
+  const world = buildWorld({ THREE, scene, layer: LAYER_ENV, occLayer: LAYER_OCC, addLight, makeCanvas: opt.makeCanvas });
 
   // ---------- boneco de treino ----------
   const DUMMY = { x: -2.2, z: 0.9 };
@@ -316,9 +200,14 @@ export function createGame(opt) {
   const rig = createRig(THREE, mat, C);
   const hero = rig.root;
   scene.add(hero);
+  // sombra redonda do herói no cenário (só aparece na textura do cenário)
+  const blob = new THREE.Mesh(new THREE.CircleGeometry(0.62, 20), new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.6, depthWrite: false }));
+  blob.rotation.x = -Math.PI / 2;
+  blob.layers.set(LAYER_ENV);
+  scene.add(blob);
   const sword = rig.sword;
   const tipLocal = rig.tipLocal;
-  const capeM = mat({ uv: true, uvx: 6, uvy: 13, baseCol: [0.46, 0.48, 0.58], double: true, fill: 0.05 });
+  const capeM = mat({ uv: true, uvx: 10, uvy: 21, baseCol: [0.5, 0.47, 0.42], emi: [0.3, 0.3, 0.31], double: true, fill: 0.06, noise: 0.5 });
   const loco = createLocomotion(THREE, { walkSpeed: 1.8, runSpeed: 4.0 });
   // chapéu mais firme (na referência ele quase não balança)
   loco.params.hatW = 22;
@@ -333,7 +222,7 @@ export function createGame(opt) {
   const anchorsLocal = [];
   for (let i = 0; i < CW; i++) {
     const t = i / (CW - 1) - 0.5;
-    anchorsLocal.push(new V3(t * capeW * 1.05, 0.19, -0.14 - (0.25 - t * t) * 0.18));
+    anchorsLocal.push(new V3(t * capeW * 1.05, 0.19, -0.19 - (0.25 - t * t) * 0.18));
   }
   const capeMesh = new THREE.Mesh(capeGeo, capeM);
   capeMesh.frustumCulled = false;
@@ -357,8 +246,9 @@ export function createGame(opt) {
   const tmp = new V3(), tmp2 = new V3();
   const colliders = [
     { y: 1.32, r: 0.27 },
-    { y: 0.98, r: 0.22 },
-    { y: 0.6, r: 0.19 },
+    { y: 0.98, r: 0.24 },
+    { y: 0.6, r: 0.3 },
+    { y: 0.25, r: 0.36 },
   ];
   function stepCape(dt, wind) {
     const g = -9.8 * dt * dt;
@@ -470,7 +360,7 @@ export function createGame(opt) {
     Object.assign(p, { grav: 1 }, o);
     p.life = p.max;
   }
-  const GL = { star: 14, plus: 15, tick: 16, bar: 17, tilde: 5, dot: 1, colon: 3 };
+  const GL = atlasInfo.named;
 
   function updateParts(dt) {
     for (let i = 0; i < MAXP; i++) {
@@ -500,7 +390,7 @@ export function createGame(opt) {
   const camTarget = new V3();
   let viewW = 1, viewH = 1;
   const state = {
-    zoom: 1, zoomGoal: 1, intro: 0,
+    zoom: 0.85, zoomGoal: 0.85, intro: 0,
     x: 1.6, z: 3.2, face: 0.75, speed: 0,
     shake: 0, pushX: 0, pushZ: 0, hitStop: 0,
     flash: 0, flashPos: new V3(),
@@ -519,10 +409,14 @@ export function createGame(opt) {
     cam.left = -wid / 2; cam.right = wid / 2; cam.top = hgt / 2; cam.bottom = -hgt / 2;
     cam.updateProjectionMatrix();
     const sx = state.pushX * state.shake, sz = state.pushZ * state.shake;
+    // no close a câmera desce um pouco (chapéu vira elipse achatada, como no vídeo)
+    const close = Math.min(1, Math.max(0, (state.zoom - 1.3) / 1.7));
+    camDir.set(1, 1.05 - 0.33 * close, 1).normalize();
     cam.position.copy(camTarget).addScaledVector(camDir, 40);
     cam.position.x += sx; cam.position.z += sz;
     cam.lookAt(camTarget.x + sx, camTarget.y, camTarget.z + sz);
     pMat.uniforms.uPx.value = (viewH * (opt.pixelRatio || 1)) / hgt;
+    state.worldPerPx = hgt / (viewH * (opt.pixelRatio || 1));
   }
 
   // direcoes de tela para o mundo (camera olha de +x+z)
@@ -538,11 +432,11 @@ export function createGame(opt) {
   function easeInOut(x) { x = Math.min(Math.max(x, 0), 1); return x * x * (3 - 2 * x); }
 
   // ---------- colisao ----------
-  const LIMIT = 7.1;
+  const LIMIT = world.limit;
   function collide() {
     state.x = Math.min(LIMIT, Math.max(-LIMIT, state.x));
     state.z = Math.min(LIMIT, Math.max(-LIMIT, state.z));
-    const circles = [[WELL.x, WELL.z, WELL.r + 0.3], [DUMMY.x, DUMMY.z, 0.6]].concat(LAMPS.map(([x, z]) => [x, z, 0.4]));
+    const circles = world.circles.concat([[DUMMY.x, DUMMY.z, 0.6]]);
     for (const [cx, cz, r] of circles) {
       const dx = state.x - cx, dz = state.z - cz;
       const d = Math.hypot(dx, dz);
@@ -580,6 +474,7 @@ export function createGame(opt) {
     collide();
     state.face = loco.face;
     hero.position.set(state.x, 0, state.z);
+    blob.position.set(state.x, 0.02, state.z);
     hero.rotation.y = loco.face;
     loco.pose(rig, adt);
     slashA.pose(rig, adt);
@@ -623,11 +518,14 @@ export function createGame(opt) {
         const f = 1 + (Math.sin(time * 9 + L.seed) * 0.5 + Math.sin(time * 23 + L.seed * 3) * 0.5) * L.flick;
         G.uL.value[i].set(L.pos.x, L.pos.y, L.pos.z, L.r);
         G.uLC.value[i].set(WARM.r, WARM.g, WARM.b).multiplyScalar(L.k * f);
+        L.pl.intensity = L.base * f;
       }
     }
     state.flash = Math.max(0, state.flash - dt * 5);
     G.uL.value[NL - 1].set(state.flashPos.x, state.flashPos.y, state.flashPos.z, 5.5);
     G.uLC.value[NL - 1].set(WARM.r, WARM.g, WARM.b).multiplyScalar(state.flash * 1.6);
+    flashLight.position.copy(state.flashPos);
+    flashLight.intensity = state.flash * 14;
 
     updateParts(dt);
 
@@ -636,8 +534,9 @@ export function createGame(opt) {
     const ie = easeInOut(state.intro);
     const introZoom = 3.4 + (1 - 3.4) * ie;
     state.zoom += ((state.intro < 1 ? introZoom * state.zoomGoal : state.zoomGoal) - state.zoom) * Math.min(1, dt * (state.intro < 1 ? 30 : 5));
-    const ty = 1.0 + (1.55 - 1.0) * (1 - ie);
-    const lead = 1.6 * ie;
+    const closeK = Math.min(1, Math.max(0, (state.zoom - 1.3) / 1.4));
+    const ty = 0.9 + 0.25 * closeK;
+    const lead = 1.4 * ie * (1 - closeK);
     camTarget.x += (state.x + screenUp.x * lead - camTarget.x) * Math.min(1, dt * 4);
     camTarget.z += (state.z + screenUp.z * lead - camTarget.z) * Math.min(1, dt * 4);
     camTarget.y = ty;
@@ -705,6 +604,7 @@ export function createGame(opt) {
   function start() {
     loco.setFace(state.face);
     hero.position.set(state.x, 0, state.z);
+    blob.position.set(state.x, 0.02, state.z);
     hero.rotation.y = state.face;
     loco.pose(rig, 1 / 60);
     hero.updateMatrixWorld(true);
@@ -716,9 +616,16 @@ export function createGame(opt) {
     started = true;
   }
 
+  const frameInfo = {
+    get worldPerPx() { return state.worldPerPx || 0.02; },
+    bg: { r: BG.r, g: BG.g, b: BG.b },
+    bgLinear: { r: Math.pow(BG.r, 2.2), g: Math.pow(BG.g, 2.2), b: Math.pow(BG.b, 2.2) },
+  };
   return {
     scene, camera: cam, state, input, resize, update, start, restore, slash,
     setHDR(on) { G.uHDR.value = on ? 1 : 0; },
+    frameInfo() { return frameInfo; },
+    atlas: atlasInfo,
     zoomBy(f) { state.zoomGoal = Math.min(2.6, Math.max(0.55, state.zoomGoal * f)); },
     snapshot() { return { x: state.x, z: state.z, face: state.face, zoomGoal: state.zoomGoal, skipIntro: true }; },
     get hits() { return dummyState.hits; },

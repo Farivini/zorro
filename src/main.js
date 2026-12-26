@@ -1,14 +1,12 @@
 // Entrada do jogo: renderer, pós-processamento, controles e laço.
 import * as THREE from 'three';
-import {
-  EffectComposer, RenderPass, EffectPass, BloomEffect, VignetteEffect, ChromaticAberrationEffect,
-} from 'postprocessing';
 import nipplejs from 'nipplejs';
 import '@fontsource/jetbrains-mono/latin-500.css';
 import '@fontsource/jetbrains-mono/latin-700.css';
 import '@fontsource/jetbrains-mono/latin-800.css';
 import './style.css';
 import { createGame } from './game.js';
+import { createAsciiPipeline } from './ascii/pipeline.js';
 
 const $ = (i) => document.getElementById(i);
 const msg = $('msg');
@@ -25,7 +23,7 @@ try {
   fail('Este navegador não abriu o WebGL 2, que a cena precisa para desenhar.');
   throw e;
 }
-// As letras já saem em valores de tela (como na v1): sem conversão de cor na saída.
+// As letras já saem em valores de tela: sem conversão de cor na saída.
 renderer.outputColorSpace = THREE.LinearSRGBColorSpace;
 renderer.toneMapping = THREE.NoToneMapping;
 
@@ -37,7 +35,7 @@ try {
   ]);
 } catch (e) { /* segue com a fonte do sistema */ }
 
-// ---------- brilho (bloom) ----------
+// ---------- brilho (halo das luzes, feito no próprio shader das letras) ----------
 let savedFx = null;
 try { savedFx = localStorage.getItem('zorro.fx'); } catch (e) { /* storage bloqueado */ }
 let fxOn = params.get('fx') !== '0' && savedFx !== '0';
@@ -47,60 +45,33 @@ const opt = {
   makeCanvas: (w, h) => { const c = document.createElement('canvas'); c.width = w; c.height = h; return c; },
   font: FONT,
   pixelRatio: 1,
-  hdr: fxOn,
+  hdr: false,
   onHit: (n, strong) => {
     $('hits').textContent = 'golpes no boneco: ' + n;
     $('slash').classList.add('hit');
     setTimeout(() => $('slash').classList.remove('hit'), 120);
-    aberr = Math.max(aberr, strong ? 1 : 0.6);
     if (navigator.vibrate && params.get('vib') !== '0') navigator.vibrate(strong ? 28 : 14);
   },
 };
 const game = createGame(opt);
-
-let composer = null, bloom = null, caPass = null, ca = null, aberr = 0;
-function buildComposer() {
-  const ext = renderer.extensions;
-  if (!renderer.capabilities.isWebGL2 && !ext.has('EXT_color_buffer_half_float')) return false;
-  if (!ext.has('EXT_color_buffer_half_float') && !ext.has('EXT_color_buffer_float')) return false; // sem HDR, sem brilho
-  try {
-    composer = new EffectComposer(renderer, { frameBufferType: THREE.HalfFloatType });
-    composer.addPass(new RenderPass(game.scene, game.camera));
-    bloom = new BloomEffect({
-      mipmapBlur: true, luminanceThreshold: 0.96, luminanceSmoothing: 0.04, intensity: 1.35, radius: 0.72, levels: 6,
-    });
-    const vignette = new VignetteEffect({ offset: 0.32, darkness: 0.62 });
-    composer.addPass(new EffectPass(game.camera, bloom, vignette));
-    // aberração cromática só no impacto (passo próprio, desligado quando parado)
-    ca = new ChromaticAberrationEffect({
-      offset: new THREE.Vector2(0, 0), radialModulation: true, modulationOffset: 0.2,
-    });
-    caPass = new EffectPass(game.camera, ca);
-    caPass.enabled = false;
-    composer.addPass(caPass);
-    return true;
-  } catch (e) {
-    console.warn('Pós-processamento indisponível, seguindo sem brilho.', e);
-    composer = null;
-    return false;
-  }
-}
+const pipe = createAsciiPipeline(THREE, renderer, game.atlas);
+const GLOW = pipe.params.glow;
 function setFx(on) {
-  fxOn = on && (composer || buildComposer());
-  game.setHDR(!!fxOn);
-  $('fx').setAttribute('aria-pressed', fxOn ? 'true' : 'false');
-  try { localStorage.setItem('zorro.fx', fxOn ? '1' : '0'); } catch (e) { /* sem storage */ }
-  resize();
+  fxOn = on;
+  pipe.uniforms.uGlow.value = on ? GLOW : 0;
+  $('fx').setAttribute('aria-pressed', on ? 'true' : 'false');
+  try { localStorage.setItem('zorro.fx', on ? '1' : '0'); } catch (e) { /* sem storage */ }
 }
 
 // ---------- tamanho e qualidade adaptativa ----------
-const maxDpr = Math.min(window.devicePixelRatio || 1, 2);
+// celular: o desenho é barato, mas tela de 2.6x é muito pixel; 1.5 já fica nítido
+const isCoarse = matchMedia('(pointer:coarse)').matches;
+const maxDpr = Math.min(window.devicePixelRatio || 1, isCoarse ? 1.5 : 2);
 let dpr = params.has('dpr') ? Math.max(0.5, Math.min(3, +params.get('dpr') || 1)) : maxDpr;
 function resize() {
   opt.pixelRatio = dpr;
   renderer.setPixelRatio(dpr);
   renderer.setSize(window.innerWidth, window.innerHeight, false);
-  if (composer) composer.setSize(window.innerWidth, window.innerHeight, false);
   game.resize(window.innerWidth, window.innerHeight);
 }
 window.addEventListener('resize', resize);
@@ -115,10 +86,10 @@ function adapt(dt) {
   if (perf.acc >= 1.5) {
     const avg = perf.acc / perf.n;
     perf.acc = 0; perf.n = 0;
-    if (avg > 1 / 48 && dpr > 1) {
-      dpr = Math.max(1, +(dpr - 0.25).toFixed(2));
+    if (avg > 1 / 48 && dpr > (isCoarse ? 0.75 : 1)) {
+      dpr = Math.max(isCoarse ? 0.75 : 1, +(dpr - 0.25).toFixed(2));
       resize();
-    } else if (avg <= 1 / 55 || dpr <= 1) {
+    } else if (avg <= 1 / 55 || dpr <= (isCoarse ? 0.75 : 1)) {
       perf.settled = true;
     }
   }
@@ -126,8 +97,7 @@ function adapt(dt) {
 
 // ---------- teclado ----------
 const keys = new Set();
-const isTouch = matchMedia('(pointer:coarse)').matches;
-if (!isTouch) $('hint').textContent = 'WASD ou setas para andar, Shift corre, espaço golpeia, roda do mouse dá zoom.';
+if (!isCoarse) $('hint').textContent = 'WASD ou setas para andar, Shift corre, espaço golpeia, roda do mouse dá zoom.';
 function keyAxes() {
   let x = 0, y = 0;
   if (keys.has('KeyA') || keys.has('ArrowLeft')) x -= 1;
@@ -200,14 +170,7 @@ function frame(now) {
   game.input.run = keys.has('ShiftLeft') || keys.has('ShiftRight');
   game.update(dt);
 
-  if (fxOn && composer) {
-    aberr = Math.max(0, aberr - dt * 5);
-    caPass.enabled = aberr > 0.01;
-    if (caPass.enabled) ca.offset.set(0.0028 * aberr, 0.0016 * aberr);
-    composer.render(dt);
-  } else {
-    renderer.render(game.scene, game.camera);
-  }
+  pipe.render(game.scene, game.camera, game.frameInfo());
 
   adapt(dt);
   if (showFps) {
@@ -217,9 +180,7 @@ function frame(now) {
   requestAnimationFrame(frame);
 }
 
-if (fxOn && !buildComposer()) fxOn = false;
-game.setHDR(!!fxOn);
-$('fx').setAttribute('aria-pressed', fxOn ? 'true' : 'false');
+setFx(fxOn);
 resize();
 game.restore(null);
 game.start();

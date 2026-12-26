@@ -1,0 +1,212 @@
+// Renderização em camadas, pensada para celular:
+//
+// 1. CENÁRIO (layer 1): desenhado com luz e cor normais numa textura pequena
+//    (umas 2 amostras por letra). Barato: poucos pixels.
+// 2. LETRAS: um quadrado na tela inteira transforma cada célula da grade em uma
+//    letra, escolhida pela luz da célula (e por bordas), pintada com a cor dela.
+//    A grade acompanha o mundo (anda com a câmera) e cresce com o zoom.
+//    O "brilho" (halo das janelas, lampiões) sai de uma cópia ainda menor da
+//    mesma textura, sem pós-processamento caro.
+// 3. FRENTE (layer 0): herói, boneco, capa, faíscas, com letras presas ao
+//    próprio corpo, desenhados por cima com teste de profundidade contra o cenário.
+
+export const LAYER_ENV = 1;
+export const LAYER_FRONT = 0;
+export const LAYER_OCC = 2; // cenário com altura: entra na profundidade (esconde o herói atrás de paredes)
+
+const QUAD_VERT = `
+  varying vec2 vUv;
+  void main(){ vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }`;
+
+const HALO_FRAG = `
+  uniform sampler2D uSrc; uniform vec2 uScale; uniform vec2 uTexel;
+  varying vec2 vUv;
+  void main(){
+    vec2 u = vUv * uScale;
+    vec3 c = texture2D(uSrc, u + uTexel * vec2(-1.0, -1.0)).rgb
+           + texture2D(uSrc, u + uTexel * vec2( 1.0, -1.0)).rgb
+           + texture2D(uSrc, u + uTexel * vec2(-1.0,  1.0)).rgb
+           + texture2D(uSrc, u + uTexel * vec2( 1.0,  1.0)).rgb;
+    c *= 0.25;
+    // só o que é bem claro vira halo (janelas, lampiões, fogo)
+    vec3 s = pow(max(c, vec3(0.0)), vec3(0.4545));
+    float l = dot(s, vec3(0.3, 0.55, 0.15));
+    gl_FragColor = vec4(s * smoothstep(0.55, 0.95, l), 1.0);
+  }`;
+
+const ASCII_FRAG = `
+  uniform sampler2D uLow; uniform sampler2D uHalo; uniform sampler2D uAtlas;
+  uniform vec2 uRes; uniform vec2 uLowScale; uniform vec2 uHaloScale;
+  uniform float uCell; uniform vec2 uOff; uniform vec2 uShift;
+  uniform float uN; uniform float uC; uniform float uV;
+  uniform vec4 uEdgeSlots; // barra, traço, barra, contrabarra
+  uniform vec3 uBg; uniform float uGlow; uniform float uEdge; uniform float uGain; uniform float uFill;
+  uniform float uVignette;
+  float hash(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+  vec3 lowAt(vec2 uv){ return pow(max(texture2D(uLow, uv * uLowScale).rgb, vec3(0.0)), vec3(0.4545)); }
+  float lum(vec3 c){ return dot(c, vec3(0.3, 0.55, 0.15)); }
+  void main(){
+    vec2 p = gl_FragCoord.xy;
+    vec2 g = (p - uOff) / uCell;
+    vec2 id = floor(g);
+    vec2 cu = fract(g);
+    vec2 c = (id + 0.5) * uCell + uOff;
+    vec2 uv = c / uRes;
+    vec2 du = vec2(uCell / uRes.x, 0.0), dv = vec2(0.0, uCell / uRes.y);
+    vec3 col = lowAt(uv);
+    float l = lum(col);
+    // bordas pela diferença de luz entre células vizinhas
+    float lx = lum(lowAt(uv + du)) - lum(lowAt(uv - du));
+    float ly = lum(lowAt(uv + dv)) - lum(lowAt(uv - dv));
+    float b = clamp(pow(l * uGain, 0.8), 0.0, 1.0);
+    float cls = min(floor(b * uC), uC - 1.0);
+    float h = hash(id - uShift);
+    float slot = cls * uV + floor(h * uV);
+    float e = length(vec2(lx, ly));
+    if (e > uEdge && cls > 1.0) {
+      float a = atan(ly, lx); // direção do gradiente; a letra segue a borda (perpendicular)
+      float k = mod(floor((a + 3.14159265) / 0.7853982 + 0.5), 4.0);
+      slot = k < 0.5 ? uEdgeSlots.x : k < 1.5 ? uEdgeSlots.z : k < 2.5 ? uEdgeSlots.y : uEdgeSlots.w;
+    }
+    // letra ocupa ~90% da célula
+    vec2 q = (cu - 0.5) * 1.08 + 0.5;
+    float m = 0.0;
+    if (q.x > 0.0 && q.x < 1.0 && q.y > 0.0 && q.y < 1.0) m = texture2D(uAtlas, vec2((slot + q.x) / uN, q.y)).r;
+    float mx = max(max(col.r, col.g), max(col.b, 1e-4));
+    vec3 gc = (col / mx) * mix(0.32, 1.25, b);
+    vec3 fill = uBg + col * uFill;
+    vec3 o = mix(fill, gc, m);
+    vec3 halo = texture2D(uHalo, (p / uRes) * uHaloScale).rgb;
+    o += halo * uGlow;
+    vec2 v = p / uRes - 0.5;
+    o *= mix(1.0, 1.0 - uVignette, smoothstep(0.35, 0.85, length(v * vec2(1.0, 0.8)) * 1.25));
+    gl_FragColor = vec4(o, 1.0);
+  }`;
+
+export function createAsciiPipeline(THREE, renderer, atlas, opts = {}) {
+  const P = {
+    cellWorld: 0.075, // tamanho da letra do cenário em metros
+    minCell: 5, maxCell: 44, // em pixels do aparelho
+    sub: 2, // amostras por letra (cada eixo) na textura pequena
+    glow: 0.7, edge: 0.16, gain: 1.45, fill: 0.2, vignette: 0.2,
+    ...opts,
+  };
+  const bg = new THREE.Color(0, 0, 0);
+
+  const rtOpts = { depthBuffer: true, stencilBuffer: false, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter, generateMipmaps: false };
+  let low = null, halo = null, maxLow = [1, 1], maxHalo = [1, 1];
+  let W = 1, H = 1;
+
+  const quadGeo = new THREE.BufferGeometry();
+  quadGeo.setAttribute('position', new THREE.Float32BufferAttribute([-1, -1, 0, 3, -1, 0, -1, 3, 0], 3));
+  quadGeo.setAttribute('uv', new THREE.Float32BufferAttribute([0, 0, 2, 0, 0, 2], 2));
+  const quadCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
+
+  const haloMat = new THREE.ShaderMaterial({
+    uniforms: { uSrc: { value: null }, uScale: { value: new THREE.Vector2(1, 1) }, uTexel: { value: new THREE.Vector2() } },
+    vertexShader: QUAD_VERT, fragmentShader: HALO_FRAG, depthTest: false, depthWrite: false,
+  });
+  const asciiMat = new THREE.ShaderMaterial({
+    uniforms: {
+      uLow: { value: null }, uHalo: { value: null }, uAtlas: { value: atlas.texture },
+      uRes: { value: new THREE.Vector2(1, 1) }, uLowScale: { value: new THREE.Vector2(1, 1) }, uHaloScale: { value: new THREE.Vector2(1, 1) },
+      uCell: { value: 10 }, uOff: { value: new THREE.Vector2() }, uShift: { value: new THREE.Vector2() },
+      uN: { value: atlas.N }, uC: { value: atlas.classes }, uV: { value: atlas.variants },
+      uEdgeSlots: { value: new THREE.Vector4(atlas.named.bar, atlas.named.dash, atlas.named.slash, atlas.named.back) },
+      uBg: { value: new THREE.Vector3() }, uGlow: { value: P.glow }, uEdge: { value: P.edge }, uGain: { value: P.gain },
+      uFill: { value: P.fill }, uVignette: { value: P.vignette },
+    },
+    vertexShader: QUAD_VERT, fragmentShader: ASCII_FRAG, depthTest: false, depthWrite: false,
+  });
+  const haloQuad = new THREE.Mesh(quadGeo, haloMat);
+  haloQuad.frustumCulled = false;
+  const asciiQuad = new THREE.Mesh(quadGeo, asciiMat);
+  asciiQuad.frustumCulled = false;
+  const haloScene = new THREE.Scene(); haloScene.add(haloQuad);
+  const asciiScene = new THREE.Scene(); asciiScene.add(asciiQuad);
+
+  const depthMat = new THREE.MeshBasicMaterial({ colorWrite: false });
+  const tmpV = new THREE.Vector3();
+  const size = new THREE.Vector2();
+
+  function ensure() {
+    renderer.getDrawingBufferSize(size);
+    if (low && size.x === W && size.y === H) return;
+    W = size.x; H = size.y;
+    // aloca uma vez pelo menor tamanho de letra: zoom só muda a área usada (sem realocar)
+    maxLow = [Math.ceil((W / P.minCell) * P.sub) + 2, Math.ceil((H / P.minCell) * P.sub) + 2];
+    maxHalo = [Math.ceil(maxLow[0] / 4) + 1, Math.ceil(maxLow[1] / 4) + 1];
+    if (low) { low.dispose(); halo.dispose(); }
+    low = new THREE.WebGLRenderTarget(maxLow[0], maxLow[1], rtOpts);
+    halo = new THREE.WebGLRenderTarget(maxHalo[0], maxHalo[1], { ...rtOpts, depthBuffer: false });
+  }
+
+  // worldPerPx: metros por pixel do aparelho (câmera ortográfica)
+  function render(scene, camera, frame) {
+    ensure();
+    const cellPx = Math.min(P.maxCell, Math.max(P.minCell, P.cellWorld / frame.worldPerPx));
+    const lw = Math.min(maxLow[0], Math.max(2, Math.round((W / cellPx) * P.sub)));
+    const lh = Math.min(maxLow[1], Math.max(2, Math.round((H / cellPx) * P.sub)));
+    const hw = Math.max(1, Math.ceil(lw / 4)), hh = Math.max(1, Math.ceil(lh / 4));
+
+    // grade presa ao mundo: posição na tela da origem do mundo
+    tmpV.set(0, 0, 0).project(camera);
+    const ox = (tmpV.x * 0.5 + 0.5) * W, oy = (tmpV.y * 0.5 + 0.5) * H;
+    const u = asciiMat.uniforms;
+    u.uCell.value = cellPx;
+    u.uOff.value.set(ox - Math.floor(ox / cellPx) * cellPx, oy - Math.floor(oy / cellPx) * cellPx);
+    u.uShift.value.set(Math.floor(ox / cellPx), Math.floor(oy / cellPx));
+    u.uRes.value.set(W, H);
+    u.uLowScale.value.set(lw / maxLow[0], lh / maxLow[1]);
+    u.uHaloScale.value.set(hw / maxHalo[0], hh / maxHalo[1]);
+    u.uBg.value.set(frame.bg.r, frame.bg.g, frame.bg.b);
+
+    const prevAuto = renderer.autoClear;
+    const prevBg = scene.background;
+    const prevLayers = camera.layers.mask;
+    renderer.autoClear = false;
+    scene.background = null;
+
+    // 1) cenário em baixa resolução
+    low.viewport.set(0, 0, lw, lh);
+    low.scissor.set(0, 0, lw, lh);
+    low.scissorTest = true;
+    renderer.setRenderTarget(low);
+    bg.setRGB(frame.bgLinear.r, frame.bgLinear.g, frame.bgLinear.b);
+    renderer.setClearColor(bg, 1);
+    renderer.clear(true, true, false);
+    camera.layers.set(LAYER_ENV);
+    renderer.render(scene, camera);
+
+    // 2) halo (cópia 4x menor)
+    halo.viewport.set(0, 0, hw, hh);
+    halo.scissor.set(0, 0, hw, hh);
+    halo.scissorTest = true;
+    renderer.setRenderTarget(halo);
+    haloMat.uniforms.uSrc.value = low.texture;
+    haloMat.uniforms.uScale.value.set(lw / maxLow[0], lh / maxLow[1]);
+    haloMat.uniforms.uTexel.value.set(1.5 / maxLow[0], 1.5 / maxLow[1]);
+    renderer.render(haloScene, quadCam);
+
+    // 3) tela: profundidade do cenário, letras, frente
+    renderer.setRenderTarget(null);
+    renderer.setClearColor(bg.setRGB(frame.bg.r, frame.bg.g, frame.bg.b), 1);
+    renderer.clear(true, true, false);
+    scene.overrideMaterial = depthMat;
+    camera.layers.set(LAYER_OCC);
+    renderer.render(scene, camera);
+    scene.overrideMaterial = null;
+    u.uLow.value = low.texture;
+    u.uHalo.value = halo.texture;
+    renderer.render(asciiScene, quadCam);
+    camera.layers.set(LAYER_FRONT);
+    renderer.render(scene, camera);
+
+    camera.layers.mask = prevLayers;
+    scene.background = prevBg;
+    renderer.autoClear = prevAuto;
+    return cellPx;
+  }
+
+  return { render, params: P, uniforms: asciiMat.uniforms };
+}

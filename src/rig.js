@@ -17,7 +17,11 @@
 // pontas) são deslocadas na geometria e compensadas na posição da malha para
 // que uma fileira (ou coluna) de letras caia inteira dentro delas.
 
-export function createRig(THREE, mat, C) {
+// v5: opts opcional. Sem opts (ou sem opts.look) sai o herói EXATAMENTE como
+// antes. Com opts.look sai um guarda da vila (inimigo), com as mesmas juntas
+// e convenções, menos malhas e materiais compartilhados via opts.matCache.
+export function createRig(THREE, mat, C, opts) {
+  if (opts && opts.look) return createLookRig(THREE, mat, C, opts);
   const G = () => new THREE.Group();
   const add = (parent, geo, m, x, y, z) => {
     const me = new THREE.Mesh(geo, m);
@@ -229,5 +233,213 @@ export function createRig(THREE, mat, C) {
 
   // a capa de pano (game.js) prende no peito
   rig.capeAnchorParent = chest;
+  return rig;
+}
+
+// ============================================================================
+// v5: guarda da vila (inimigo). Mesmo esqueleto do herói (mesmos nomes, mesmas
+// posições das juntas, espada no wristR com a ponta em (0,-1.08,0)), então a
+// locomoção e o golpe servem igual. Diferenças de propósito, para ler de longe
+// que é OUTRA pessoa: casaco fechado escuro (cor do look) com abas até a coxa,
+// correia clara cruzando o peito, cinto escuro (nada do laranja do herói), sem
+// máscara, sem capa, sem pontas soltas, chapéu de outro formato (boné de copa
+// alta com pala, ou capacete redondo com aba fina). Letras maiores (célula
+// ~0.75·C) para o corpo inteiro ler como um bloco firme a distância.
+//
+// opts.look: {
+//   name:  'guarda' | 'cabo'        (chave do cache de materiais)
+//   coat:  [r,g,b]  cor do casaco   (padrão vinho escuro)
+//   hat:   'bone' | 'capacete'
+//   cellK: multiplicador da célula  (padrão 0.75)
+// }
+// opts.matCache: objeto qualquer; materiais iguais são criados uma vez só e
+// reaproveitados entre todos os inimigos (cada mat() é um material a mais).
+//
+// Devolve o rig com, além do contrato: rig.bladeMesh (para trocar o material
+// da lâmina no aviso de golpe), rig.coatMeshes (para o clarão de quem levou
+// golpe), rig.meshes (todas as malhas, de baixo para cima, para o "desfazer").
+// ============================================================================
+function createLookRig(THREE, mat, C, opts) {
+  const look = opts.look || {};
+  const cache = opts.matCache || {};
+  const nm = look.name || 'guarda';
+  const G = () => new THREE.Group();
+  const meshes = [];
+  const add = (parent, geo, m, x, y, z) => {
+    const me = new THREE.Mesh(geo, m);
+    me.position.set(x || 0, y || 0, z || 0);
+    parent.add(me);
+    meshes.push(me);
+    return me;
+  };
+  // geometrias também ficam no cache (todos os inimigos usam as mesmas)
+  const geo = (key, make) => cache['g:' + key] || (cache['g:' + key] = make());
+  const M = (key, o) => cache['m:' + key] || (cache['m:' + key] = mat(o));
+  const lathe = (prof, seg) => new THREE.LatheGeometry(prof.map(([r, y]) => new THREE.Vector2(r, y)), seg);
+
+  const cE = C * (look.cellK || 0.75); // ≈ 0.071 m: letra mais grossa que a do herói (0.055)
+  const coat = look.coat || [0.62, 0.22, 0.22];
+  // emi alto: mesmo no lado da sombra o casaco vira letra de densidade média (s, x, k) na cor dele,
+  // então o guarda não some no chão escuro e não se confunde com o herói (claro)
+  const coatM = M(nm + ':coat', { cell: cE, baseCol: coat, emi: [coat[0] * 0.7, coat[1] * 0.7, coat[2] * 0.7], fill: 0.12, noise: 0.45, double: true });
+  // calça, botas, luvas, chapéu: escuro azulado, com piso de brilho para virar letra
+  const darkM = M('dark', { cell: cE, baseCol: [0.34, 0.35, 0.4], emi: [0.2, 0.2, 0.24], fill: 0.1, noise: 0.35 });
+  const skinM = M('skin', { cell: cE * 0.8, baseCol: [0.78, 0.68, 0.6], emi: [0.14, 0.12, 0.1], fill: 0.1 });
+  // correia cruzada e borda do chapéu: claro frio (não é o laranja do herói)
+  const strapM = M('strap', { cell: 0.06, baseCol: [0.72, 0.72, 0.68], emi: [0.5, 0.5, 0.5], fill: 0.25 });
+  const bladeM = M('blade', { cell: 0.05, baseCol: [0.75, 0.78, 0.85], emi: [0.35, 0.36, 0.4], fill: 0.35 });
+
+  const rig = { rest: { pelvisY: 0.95, hatX: -0.08 }, look: nm };
+  rig.bladeMat = bladeM;
+  const root = (rig.root = G());
+
+  const pelvis = (rig.pelvis = G());
+  pelvis.position.set(0, 0.95, 0);
+  root.add(pelvis);
+  // abas do casaco (até o meio da coxa): saia de torno aberta embaixo
+  add(pelvis, geo('skirt', () => {
+    const g = lathe([[0.26, -0.34], [0.215, -0.1], [0.19, 0.06]], 12);
+    g.scale(1, 1, 0.78);
+    return g;
+  }), coatM);
+
+  const spine = (rig.spine = G());
+  spine.position.set(0, 0.12, 0);
+  pelvis.add(spine);
+  // tronco do casaco (fechado) do quadril ao peito
+  add(spine, geo('belly', () => {
+    const g = lathe([[0.19, -0.1], [0.195, 0.1], [0.21, 0.3]], 12);
+    g.scale(1, 1, 0.76);
+    return g;
+  }), coatM);
+  // cinto escuro numa fileira de letras
+  add(spine, geo('belt', () => {
+    const g = new THREE.CylinderGeometry(0.205, 0.2, 0.07, 14, 1, true);
+    g.scale(1, 1, 0.8);
+    return g;
+  }), darkM, 0, -0.05, 0);
+
+  const chest = (rig.chest = G());
+  chest.position.set(0, 0.3, 0);
+  spine.add(chest);
+  add(chest, geo('chest', () => {
+    const g = lathe([[0.215, -0.02], [0.245, 0.14], [0.225, 0.23], [0.13, 0.28], [0.09, 0.3]], 14);
+    g.scale(1, 1, 0.72);
+    return g;
+  }), coatM);
+  // correia clara cruzando o peito (ombro esquerdo -> quadril direito), uma coluna de letras
+  {
+    const s = add(chest, geo('strap', () => {
+      const g = new THREE.BoxGeometry(0.06, 0.62, 0.36);
+      g.translate(0.03, 0, 0);
+      return g;
+    }), strapM, -0.03, 0.02, 0.0);
+    s.rotation.z = 0.62;
+  }
+
+  const neck = (rig.neck = G());
+  neck.position.set(0, 0.22, 0);
+  chest.add(neck);
+  add(neck, geo('neck', () => new THREE.CylinderGeometry(0.065, 0.075, 0.14, 8)), skinM, 0, 0.04, 0);
+
+  const head = (rig.head = G());
+  head.position.set(0, 0.12, 0);
+  neck.add(head);
+  add(head, geo('skull', () => {
+    const g = new THREE.SphereGeometry(0.115, 10, 8);
+    g.scale(0.95, 1.08, 1.0);
+    return g;
+  }), skinM, 0, 0.02, 0);
+
+  const hat = (rig.hat = G());
+  hat.position.set(0, 0.1, 0);
+  hat.rotation.x = -0.08;
+  head.add(hat);
+  // sem aba larga e sem anel claro (isso é do herói): a cabeça do guarda lê como um bloco alto/redondo
+  if (look.hat === 'capacete') {
+    // capacete redondo com crista clara e aba curta escura
+    add(hat, geo('helm', () => new THREE.SphereGeometry(0.14, 12, 6, 0, Math.PI * 2, 0, Math.PI / 2)), darkM, 0, -0.03, 0);
+    add(hat, geo('helmBrim', () => lathe([[0.175, -0.06], [0.135, -0.025]], 14)), darkM);
+    add(hat, geo('crest', () => new THREE.BoxGeometry(0.05, 0.06, 0.26)), strapM, 0, 0.1, 0);
+  } else {
+    // barretina: copa alta e reta, mais larga em cima, faixa clara no meio, pala escura na frente
+    add(hat, geo('cap', () => new THREE.CylinderGeometry(0.14, 0.118, 0.22, 12)), darkM, 0, 0.08, 0);
+    add(hat, geo('capBand', () => {
+      const g = new THREE.CylinderGeometry(0.133, 0.13, 0.05, 12, 1, true);
+      g.translate(0, 0.03, 0);
+      return g;
+    }), strapM, 0, 0.1 - 0.03, 0);
+    {
+      const v = add(hat, geo('visor', () => new THREE.BoxGeometry(0.2, 0.02, 0.1)), darkM, 0, -0.015, 0.14);
+      v.rotation.x = 0.25;
+    }
+  }
+
+  const coatMeshes = [];
+  for (const me of meshes) if (me.material === coatM) coatMeshes.push(me);
+
+  function arm(side, key) {
+    const sh = G();
+    sh.position.set(side * 0.27, 0.2, 0);
+    chest.add(sh);
+    coatMeshes.push(add(sh, geo('shoulder', () => new THREE.SphereGeometry(0.088, 8, 6)), coatM, 0, -0.01, 0));
+    coatMeshes.push(add(sh, geo('upper', () => new THREE.CylinderGeometry(0.08, 0.068, 0.36, 8, 1, true)), coatM, 0, -0.17, 0));
+    const el = G();
+    el.position.set(0, -0.34, 0);
+    sh.add(el);
+    coatMeshes.push(add(el, geo('fore', () => new THREE.CylinderGeometry(0.07, 0.056, 0.32, 8, 1, false)), coatM, 0, -0.15, 0));
+    const wr = G();
+    wr.position.set(0, -0.32, 0);
+    el.add(wr);
+    add(wr, geo('hand', () => new THREE.SphereGeometry(0.052, 6, 5)), darkM, 0, -0.03, 0);
+    rig['shoulder' + key] = sh;
+    rig['elbow' + key] = el;
+    rig['wrist' + key] = wr;
+  }
+  arm(-1, 'R');
+  arm(1, 'L');
+
+  // espada do guarda: guarda reta em cruz (diferente da concha do herói)
+  const sword = (rig.sword = G());
+  rig.wristR.add(sword);
+  add(sword, geo('grip', () => new THREE.BoxGeometry(0.045, 0.15, 0.045)), darkM, 0, -0.04, 0);
+  add(sword, geo('cross', () => new THREE.BoxGeometry(0.05, 0.035, 0.2)), strapM, 0, -0.11, 0);
+  rig.bladeMesh = add(sword, geo('blade', () => {
+    const g = new THREE.BoxGeometry(0.05, 0.95, 0.022);
+    g.translate(0.025, 0, 0);
+    return g;
+  }), bladeM, -0.025, -0.62, 0);
+  rig.tipLocal = new THREE.Vector3(0, -1.08, 0);
+
+  function leg(side, key) {
+    const hip = G();
+    hip.position.set(side * 0.12, -0.02, 0);
+    pelvis.add(hip);
+    add(hip, geo('thigh', () => new THREE.CylinderGeometry(0.075, 0.06, 0.44, 8)), darkM, 0, -0.22, 0);
+    const kn = G();
+    kn.position.set(0, -0.44, 0);
+    hip.add(kn);
+    add(kn, geo('boot', () => new THREE.CylinderGeometry(0.075, 0.062, 0.42, 8)), darkM, 0, -0.23, 0);
+    const an = G();
+    an.position.set(0, -0.44, 0);
+    kn.add(an);
+    add(an, geo('foot', () => new THREE.BoxGeometry(0.11, 0.075, 0.25)), darkM, 0, -0.015, 0.055);
+    rig['hip' + key] = hip;
+    rig['knee' + key] = kn;
+    rig['ankle' + key] = an;
+  }
+  leg(-1, 'R');
+  leg(1, 'L');
+
+  rig.capeAnchorParent = chest;
+  rig.coatMeshes = coatMeshes;
+  rig.coatMat = coatM;
+  // de baixo para cima (o "desfazer" some com as peças nessa ordem)
+  const wp = new THREE.Vector3();
+  root.updateMatrixWorld(true);
+  rig.meshes = meshes
+    .map((m) => [m, m.getWorldPosition(wp).y])
+    .sort((a, b) => a[1] - b[1])
+    .map((a) => a[0]);
   return rig;
 }

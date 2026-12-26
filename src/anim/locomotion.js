@@ -12,6 +12,17 @@
 //   inclinação, assentamento na parada, contra-rotação, braços com atraso, espada com inércia,
 //   chapéu com mola, cabeça estabilizada que olha para onde vai virar, idle respirando.
 // Tudo é integrado em subpassos de no máximo 1/120 s, então o resultado é igual a 30, 60 ou 120 fps.
+//
+// v5: terceiro nível, SPRINT (~6,5 m/s): input.run com o joystick cheio (|m| > ~0,85) ou input.sprint.
+// O peso do sprint (sW) sai da VELOCIDADE real (não do botão), então andar→correr→sprint é contínuo.
+// Com sW = 0 todas as contas são exatamente as da v4 (andar e correr não mudam).
+// No sprint: tronco inclinado para a frente (~0,36 rad somando quadril/coluna/peito), cabeça compensa
+// para olhar à frente, passada longa e quadril mais baixo, calcanhar sobe atrás, braço livre bombeando
+// com o cotovelo a ~90°, braço da espada leva a lâmina para trás rente ao corpo, curva mais aberta
+// (velocidade de giro menor) e aceleração mais pesada.
+// Também na v5: update() aceita ctx.air (no ar: mantém o impulso, não acelera nem dá passos) e
+// ctx.lock (outro sistema controla o corpo: devolve velocidade 0 e não mexe nas pernas), L.setVel(),
+// e expõe L.speed, L.gaitLevel (0 parado .. 1 andar .. 2 correr .. 3 sprint, contínuo) e L.lean.
 
 export function createLocomotion(THREE, opts) {
   // ---------------------------------------------------------------------------------------------
@@ -95,6 +106,31 @@ export function createLocomotion(THREE, opts) {
       swingZeta: 0.4, // amortecimento (baixo = balança mais)
       backHandOff0: 2.15, // m/s: começa a soltar a mão (acima do andar com o joystick todo)
       backHandOff1: 3.1, // m/s: braço já balança normal
+      // ---- sprint (v5) ----
+      sprintSpeed: 6.5, // m/s no sprint
+      sprintStick0: 0.8, // magnitude do joystick (com run) onde o sprint começa a entrar...
+      sprintStick1: 0.92, // ...e onde já é sprint inteiro (o alvo de velocidade sobe contínuo entre os dois)
+      accelSprintW: 5,
+      brakeSprintW: 9, // mola de freada quando a velocidade está acima da corrida // mola de velocidade mais mole ao acelerar para o sprint (pico ~10 m/s², ~1 s de 0 a 6,5)
+      turnMaxSprint: 3.2, // rad/s máx. no sprint (raio de curva ~2 m a 6,5 m/s: curva aberta)
+      strideSprint: 0.75, // m a mais no ciclo (passada longa)
+      dutySprint: 0.3, // fração do ciclo no chão (voo maior)
+      maxSwingSprint: 0.4, // s máx. no ar por passo no sprint
+      liftSprint: 0.3, // calcanhar sobe atrás no balanço
+      swingTanSprint: 0.45, // fração da tangente Hermite no balanço (menos chute para trás e para a frente)
+      footWidthSprint: 0.06,
+      crouchSprint: 0.1, // quadril mais baixo
+      runBobSprint: 0.035,
+      leanSprint: 0.2, // rad a mais de inclinação (o chestOpen some no sprint): total ~0,36
+      leanMax: 0.55, // teto da inclinação para a frente (com aceleração)
+      headSprint: 0.25, // quanto a cabeça compensa a mais no sprint (olha à frente)
+      armSprint: 1.05, // bombeio do braço livre
+      armSprintMax: 1.15, // amplitude máx. (rad) do ombro livre
+      elbowSprint: -0.35, // cotovelo livre dobra mais (→ ~-1,75 rad no total)
+      swordShSprint: 0.12, // ombro da espada: um pouco para trás do vertical
+      swordElSprint: -1.35, // cotovelo da espada dobrado: mão na frente do quadril
+      bladeSprint: 1.62, // lâmina quase horizontal apontando para TRÁS, rente ao lado do corpo
+      bladeFlick: 0.85, // na transição a lâmina abre para fora (z do pulso) para a ponta não raspar o chão
     },
     opts || {}
   );
@@ -127,7 +163,7 @@ export function createLocomotion(THREE, opts) {
   // ---------------------------------------------------------------------------------------------
   // Estado
   // ---------------------------------------------------------------------------------------------
-  const L = { face: 0, speed: 0, params: P };
+  const L = { face: 0, speed: 0, gaitLevel: 0, lean: 0, params: P };
   const sp = S(0); // velocidade sem o lunge (mola)
   let omega = 0; // velocidade angular atual (rad/s)
   let alpha = 0; // aceleração angular (para o chapéu)
@@ -179,9 +215,10 @@ export function createLocomotion(THREE, opts) {
   // mistura parado/andar/correr (atualizada no update)
   let mW = 0; // 0 parado .. 1 andando
   let rW = 0; // 0 andando .. 1 correndo
+  let sW = 0; // 0 correndo .. 1 sprint (v5; sai da velocidade real)
 
-  const stride = (v) => P.strideBase + P.strideK * v + P.strideRun * rW;
-  const duty = () => lerp(P.dutyWalk, P.dutyRun, rW);
+  const stride = (v) => P.strideBase + P.strideK * v + P.strideRun * rW + P.strideSprint * sW;
+  const duty = () => lerp(lerp(P.dutyWalk, P.dutyRun, rW), P.dutySprint, sW);
   const frac = (x) => x - Math.floor(x);
 
   // alvo de pouso do pé (no espaço do root) — recalculado a cada quadro durante o balanço
@@ -195,7 +232,7 @@ export function createLocomotion(THREE, opts) {
     if (dP < 0.12) dP += 1;
     let zG = (Lc * dP) / 2; // centraliza o apoio sob o quadril
     zG = clamp(zG, -0.1, 0.62);
-    const xG = f.side * lerp(P.footWidth, P.footWidthRun, rW);
+    const xG = f.side * lerp(lerp(P.footWidth, P.footWidthRun, rW), P.footWidthSprint, sW);
     const yawG = f.side * P.toeOut * 0.35 * (1 - rW) + clamp(omega * 0.04, -0.3, 0.3);
     const k = f.kind === 1 ? 0 : sstep(0.0, 0.9, v) * mW;
     out.x = lerp(idleX(f), xG, k);
@@ -249,6 +286,44 @@ export function createLocomotion(THREE, opts) {
       my = input.my || 0;
     const mag = Math.min(1, Math.hypot(mx, my));
 
+    // v5: outro sistema controla o corpo (pendurado, escalando, montado): parado, pernas quietas.
+    // A velocidade zera (ao soltar, ele parte do zero) e os pés voltam à base parada, para a pose
+    // de baixo (que a camada de travessia cobre) já estar arrumada quando o controle voltar.
+    if (ctx.lock) {
+      time += dt;
+      sp.x = sp.v = sp.a = 0;
+      omega = alpha = aFwd = prevTotal = 0;
+      wantDiff = 0;
+      hasInput = false;
+      mW = rW = sW = 0;
+      for (const f of feet) {
+        f.planted = true;
+        f.lift = 0;
+        f.u = 0;
+        f.x = idleX(f);
+        f.z = idleZ(f);
+        f.yaw = idleYaw(f);
+        f.pitch = 0;
+      }
+      L.speed = 0;
+      L.gaitLevel = 0;
+      return { vx: 0, vz: 0 };
+    }
+    // v5: no ar o chão não empurra: mantém a velocidade (impulso), sem girar e sem passos.
+    // O controle aéreo leve é da travessia; ela recebe este {vx, vz} como base.
+    if (ctx.air) {
+      time += dt;
+      omega += (0 - omega) * (1 - Math.exp(-8 * dt));
+      alpha = 0;
+      aFwd += (0 - aFwd) * (1 - Math.exp(-10 * dt));
+      wantDiff = 0;
+      const v = Math.max(0, sp.x);
+      sp.v = 0;
+      prevTotal = v;
+      L.speed = v;
+      return { vx: Math.sin(L.face) * v, vz: Math.cos(L.face) * v };
+    }
+
     // alvo de velocidade e direção
     let vt = 0;
     let want = L.face;
@@ -258,7 +333,10 @@ export function createLocomotion(THREE, opts) {
       const dz = right.z * mx + up.z * my;
       want = Math.atan2(dx, dz);
       const t = Math.pow((mag - P.deadZone) / (1 - P.deadZone), 1.1);
-      const base = input.run ? P.runSpeed : P.walkSpeed * P.fullStick;
+      let base = input.run ? P.runSpeed : P.walkSpeed * P.fullStick;
+      // sprint (v5): run + joystick cheio (o alvo sobe contínuo com a magnitude) ou input.sprint
+      const kS = input.sprint ? 1 : input.run ? sstep(P.sprintStick0, P.sprintStick1, mag) : 0;
+      if (kS > 0) base = lerp(base, P.sprintSpeed, kS);
       vt = base * lerp(P.slowStick, 1, t);
     }
     const diff = wrapA(want - L.face);
@@ -275,7 +353,11 @@ export function createLocomotion(THREE, opts) {
       time += h;
       // velocidade (mola criticamente amortecida: começa macio, chega sem tranco)
       const accelerating = vt > sp.x + 0.02;
-      const w = accelerating ? lerp(P.accelW, P.accelRunW, sstep(P.walkSpeed, P.runSpeed, vt)) : P.brakeW;
+      let w = accelerating ? lerp(P.accelW, P.accelRunW, sstep(P.walkSpeed, P.runSpeed, vt)) : P.brakeW;
+      // v5: freada a partir do sprint é mais longa (sem isso pararia de 6,5 m/s em 0,25 s)
+      if (!accelerating && sp.x > P.runSpeed) w = lerp(w, P.brakeSprintW, sstep(P.runSpeed, P.sprintSpeed, sp.x));
+      // v5: acima da corrida a mola fica mais mole (o sprint ganha velocidade aos poucos)
+      if (accelerating && vt > P.runSpeed) w = lerp(w, P.accelSprintW, sstep(P.runSpeed, P.sprintSpeed, vt));
       spr(sp, vt, w, 1.0, h);
       if (sp.x < 0) {
         sp.x = 0;
@@ -283,7 +365,8 @@ export function createLocomotion(THREE, opts) {
       }
       // giro com velocidade angular limitada e um pouco de inércia
       const rNow = sstep(P.walkSpeed * 1.1, P.runSpeed, sp.x);
-      const wMax = lerp(P.turnMax, P.turnMaxRun, rNow);
+      const sNow = sstep(P.runSpeed * 1.04, P.sprintSpeed, sp.x);
+      const wMax = lerp(lerp(P.turnMax, P.turnMaxRun, rNow), P.turnMaxSprint, sNow);
       const dNow = hasInput ? wrapA(want - L.face) : 0;
       const omT = clamp(dNow * P.turnGain, -wMax, wMax);
       const om0 = omega;
@@ -301,12 +384,14 @@ export function createLocomotion(THREE, opts) {
       // pesos de mistura
       mW = sstep(0.04, 0.9, total);
       rW = sstep(P.walkSpeed * 1.1, P.runSpeed, total);
+      sW = sstep(P.runSpeed * 1.04, P.sprintSpeed, sp.x); // só a velocidade própria (o avanço do golpe não vira sprint)
 
       stepFeet(h, total, dTh);
       dispX += Math.sin(L.face) * total * h;
       dispZ += Math.cos(L.face) * total * h;
     }
     L.speed = prevTotal;
+    L.gaitLevel = mW + rW + sW;
     if (dt <= 0) return { vx: 0, vz: 0 };
     return { vx: dispX / dt, vz: dispZ / dt };
   };
@@ -379,13 +464,13 @@ export function createLocomotion(THREE, opts) {
     // conduz os pés no ar
     for (const f of feet) {
       if (f.planted) continue;
-      const minRate = 1 / (f.kind === 0 ? P.maxSwing : 0.26);
+      const minRate = 1 / (f.kind === 0 ? lerp(P.maxSwing, P.maxSwingSprint, sW) : 0.26);
       const rateU = Math.max(f.kind === 1 ? 0 : dPh / h / (1 - beta), minRate);
       f.u = Math.min(1, f.u + rateU * h);
       landTarget(f, v, rateU, tgt);
       const u = f.u;
       // Hermite em z: sai e chega com a velocidade do chão (-v no root) => sem tranco no contato
-      const m = f.kind === 1 ? 0 : -v / rateU;
+      const m = f.kind === 1 ? 0 : (-v / rateU) * lerp(1, P.swingTanSprint, sW);
       const u2 = u * u,
         u3 = u2 * u;
       const h00 = 2 * u3 - 3 * u2 + 1,
@@ -396,8 +481,8 @@ export function createLocomotion(THREE, opts) {
       const e = u2 * (3 - 2 * u);
       f.x = lerp(f.x0, tgt.x, e);
       f.yaw = f.yaw0 + wrapA(tgt.yaw - f.yaw0) * e;
-      const hl = f.kind === 1 ? 0.045 : lerp(P.liftWalk, P.liftRun, rW) * Math.min(1, 0.45 + mW);
-      f.lift = hl * Math.sin(Math.PI * Math.pow(u, 0.8));
+      const hl = f.kind === 1 ? 0.045 : lerp(lerp(P.liftWalk, P.liftRun, rW), P.liftSprint, sW) * Math.min(1, 0.45 + mW);
+      f.lift = hl * Math.sin(Math.PI * Math.pow(u, lerp(0.8, 0.6, sW))); // sprint: calcanhar sobe cedo, atrás
       if (f.u >= 1) {
         f.planted = true;
         f.lift = 0;
@@ -412,6 +497,21 @@ export function createLocomotion(THREE, opts) {
     L.face = wrapA(a || 0);
     omega = 0;
     alpha = 0;
+  };
+
+  // v5: velocidade vinda de fora (ex.: ao pousar, a travessia devolve a velocidade do ar).
+  // Só a componente na direção da face conta (a face não pula). turn = true também vira a face
+  // para a direção da velocidade (use só quando um salto de yaw não aparece, ex.: teleporte).
+  L.setVel = function (vx, vz, turn) {
+    vx = vx || 0;
+    vz = vz || 0;
+    const v = Math.hypot(vx, vz);
+    if (turn && v > 0.05) L.setFace(Math.atan2(vx, vz));
+    const along = vx * Math.sin(L.face) + vz * Math.cos(L.face);
+    sp.x = Math.max(0, Number.isFinite(along) ? along : 0);
+    sp.v = 0;
+    prevTotal = sp.x;
+    L.speed = sp.x;
   };
 
   // ---------------------------------------------------------------------------------------------
@@ -435,7 +535,8 @@ export function createLocomotion(THREE, opts) {
     sShR = S(-0.28),
     sElR = S(-0.5),
     sWrR = S(0),
-    sBk = S(1); // peso da mão atrás das costas
+    sBk = S(1), // peso da mão atrás das costas
+    sSw = S(0); // v5: peso do sprint suavizado (só pose)
   let glanceT = 0,
     glanceYaw = 0,
     glancePitch = 0,
@@ -475,6 +576,10 @@ export function createLocomotion(THREE, opts) {
       idle = 1 - m;
     const n = Math.max(1, Math.ceil(dt / (1 / 120)));
     const h = dt / n;
+    // v5: peso do sprint na pose passa por uma mola (a freada do sprint é rápida; braço e lâmina não)
+    for (let i = 0; i < n; i++) spr(sSw, sW, 7, 1.0, h);
+    if (sSw.x < 1e-6 && sW === 0) sSw.x = sSw.v = 0;
+    const sw = clamp(sSw.x, 0, 1);
 
     // olhares do idle
     glanceTimer -= dt;
@@ -502,8 +607,10 @@ export function createLocomotion(THREE, opts) {
     const shift = Math.sin((TAU * time) / 6.3) * 0.022 + Math.sin((TAU * time) / 2.9) * 0.006;
 
     // alvos das molas
-    const leanT =
+    let leanT =
       P.leanSpeed * v + P.leanRun * r + P.leanAccel * Math.min(Math.max(aFwd, 0), 12) + Math.max(P.leanBrake * Math.min(aFwd, 0), -0.12);
+    // v5: sprint inclina o corpo para a frente (o chestOpen some, ver abaixo); teto para a arrancada
+    if (sw > 0) leanT = Math.min(leanT + P.leanSprint * sw, P.leanMax);
     const sideT = clamp(-P.curveLean * v * omega, -0.32, 0.32);
     const inertF = -P.inertiaK * (clamp(aFwd, -25, 0) + 0.2 * clamp(aFwd, 0, 25)); // freando empurra mais que acelerando
     // balanço lateral: quadril vai para o pé de apoio
@@ -521,7 +628,8 @@ export function createLocomotion(THREE, opts) {
       0.005 -
       P.crouchWalk * m -
       (P.crouchRun - P.crouchWalk) * r -
-      P.runBob * r * comp +
+      lerp(P.runBob, P.runBobSprint, sw) * r * comp -
+      P.crouchSprint * sw +
       0.004 * breath * idle;
     const twistT = -P.twistK * (footL.z - footR.z) * (0.4 + 0.6 * m);
     const lookT = clamp(wantDiff, -0.75, 0.75) * 0.75 + glanceYaw * idle * (hasInput ? 0 : 1);
@@ -577,14 +685,17 @@ export function createLocomotion(THREE, opts) {
     const chestY = -pelvisY * 0.75 + clamp(omega * 0.02, -0.12, 0.12) + sLook.x * 0.12;
     rig.spine.rotation.set(lean * 0.4 + inert * 0.55 + 0.01 * breath * idle, spineY, side * 0.3 - roll * 0.6 - sPx.x * 0.6 * idle);
     // peito aberto (chestOpen fixo); a respiração é pequena (≤ 1 cm no ombro)
-    rig.chest.rotation.set(P.chestOpen + lean * 0.3 + inert * 0.45 - 0.018 * breath * (0.4 + 0.6 * idle), chestY, side * 0.2 - roll * 0.4);
+    rig.chest.rotation.set(P.chestOpen * (1 - sw) + lean * 0.3 + inert * 0.45 - 0.018 * breath * (0.4 + 0.6 * idle), chestY, side * 0.2 - roll * 0.4);
 
     // cabeça estabilizada (compensa parte do tronco) e olhando para onde vai
     const totP = pelvisX + rig.spine.rotation.x + rig.chest.rotation.x;
     const totR = pelvisZ + rig.spine.rotation.z + rig.chest.rotation.z;
     const totY = pelvisY + spineY + chestY;
-    rig.neck.rotation.set(-0.45 * totP + sLookP.x * 0.4, -0.5 * totY + sLook.x * 0.4, -0.45 * totR);
-    rig.head.rotation.set(-0.35 * totP + sLookP.x * 0.6 - 0.02 * m + P.chinUp, -0.4 * totY + sLook.x * 0.5, -0.4 * totR);
+    L.lean = totP; // v5: inclinação total do tronco (quadril + coluna + peito), rad, + = para a frente
+    // v5: no sprint a cabeça compensa mais (olha à frente, não para o chão)
+    const hc = P.headSprint * sw * 0.5;
+    rig.neck.rotation.set(-(0.45 + hc) * totP + sLookP.x * 0.4, -0.5 * totY + sLook.x * 0.4, -0.45 * totR);
+    rig.head.rotation.set(-(0.35 + hc) * totP + sLookP.x * 0.6 - 0.02 * m + P.chinUp, -0.4 * totY + sLook.x * 0.5, -0.4 * totR);
 
     // ---------------- chapéu (mola secundária) ----------------
     const latA = v * omega + sPx.a; // aceleração lateral (curva + balanço)
@@ -597,12 +708,19 @@ export function createLocomotion(THREE, opts) {
 
     // ---------------- braços ----------------
     const dzFeet = footR.z - footL.z; // >0: pé direito na frente
-    const kA = lerp(P.armWalk, P.armRun, r) * (0.3 + 0.7 * m);
+    const kA = lerp(lerp(P.armWalk, P.armRun, r), P.armSprint, sw) * (0.3 + 0.7 * m);
     const hang = -totP * 0.75; // braços pendem pela gravidade quando o tronco inclina
-    const shLT = clamp(-kA * dzFeet, -0.8, 0.8) + hang + 0.02 * breath * idle;
-    const elLT = -0.15 - 0.2 * m - 1.05 * r - 0.3 * Math.max(0, -sShL.x);
-    const shRT = -0.26 - 0.08 * r + clamp(P.swordArm * (1 + r) * dzFeet, -0.35, 0.35) + hang;
-    const elRT = -0.5 - 0.4 * r;
+    const armMax = lerp(0.8, P.armSprintMax, sw);
+    const shLT = clamp(-kA * dzFeet, -armMax, armMax) + hang + 0.02 * breath * idle;
+    const elLT = -0.15 - 0.2 * m - 1.05 * r + P.elbowSprint * sw - 0.3 * Math.max(0, -sShL.x);
+    let shRT = -0.26 - 0.08 * r + clamp(P.swordArm * (1 + r) * dzFeet, -0.35, 0.35) + hang;
+    let elRT = -0.5 - 0.4 * r;
+    if (sw > 0) {
+      // v5: braço da espada no sprint: braço rente ao corpo, cotovelo dobrado, mão na frente do quadril,
+      // pequeno bombeio oposto ao braço livre
+      shRT = lerp(shRT, P.swordShSprint + hang * 0.85 + clamp(0.25 * dzFeet, -0.2, 0.2), sw);
+      elRT = lerp(elRT, P.swordElSprint, sw);
+    }
     for (let i = 0; i < n; i++) {
       spr(sShL, shLT, 11, 0.55, h);
       spr(sElL, elLT, 12, 0.6, h);
@@ -626,10 +744,13 @@ export function createLocomotion(THREE, opts) {
     rig.shoulderR.rotation.set(sShR.x, 0, -0.17 - 0.05 * r - 0.015 * breath * idle);
     rig.elbowR.rotation.set(Math.min(sElR.x, -0.02), 0, 0);
     // pulso mantém a lâmina numa inclinação alvo, com inércia (espada balança como pêndulo)
-    const blade = lerp(P.bladeWalk, P.bladeRun, r);
+    // v5: no sprint a lâmina aponta para TRÁS (quase horizontal, rente ao lado do corpo). Na passagem
+    // ela passaria apontando para o chão; o pulso abre a lâmina para fora (flick) só durante a transição.
+    const blade = lerp(lerp(P.bladeWalk, P.bladeRun, r), P.bladeSprint, sw);
     const wrT = blade - (totP + sShR.x + sElR.x);
-    for (let i = 0; i < n; i++) spr(sWrR, wrT, 9, 0.35, h);
-    rig.wristR.rotation.set(clamp(sWrR.x, -1.2, 1.4), 0, -0.3);
+    const wz = lerp(0.35, 0.6, sw);
+    for (let i = 0; i < n; i++) spr(sWrR, wrT, 9, wz, h);
+    rig.wristR.rotation.set(clamp(sWrR.x, -1.2, 2.6), 0, -0.3 - P.bladeFlick * Math.sin(Math.PI * sw));
 
     // ---------------- pernas (IK) ----------------
     rig.pelvis.updateMatrix();

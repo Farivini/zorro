@@ -15,8 +15,10 @@ Na Vercel o projeto é detectado como Vite: build `npm run build`, saída `dist/
 
 ## Controles
 
-- Celular: arraste na metade esquerda para andar (joystick), botão laranja para golpear (3 golpes em sequência).
-- Teclado: WASD ou setas, Shift corre, espaço golpeia, `+`/`-` ou roda do mouse dão zoom.
+- Celular: arraste na metade esquerda para andar (arrastar além do anel, ou o botão `>>`, corre inclinado). À direita: golpe (laranja, 3 golpes em sequência), pular, defender (segure; apertar na hora do golpe inimigo apara), esquiva (para o lado do joystick) e montar/descer (aparece perto do cavalo).
+- Luta: o guarda que vai atacar mostra um `!` laranja. Defender na hora ou esquivar abre o contra-ataque: golpe logo depois derruba.
+- Telhados: pule perto da beirada para se pendurar; empurre para a parede ou pule para subir, para trás para soltar. Caindo em cima da sela, ele monta direto.
+- Teclado: WASD ou setas, Shift corre, espaço pula, J golpe, K defende, L esquiva, E monta, `+`/`-` ou roda do mouse dão zoom.
 - Botão `*`: liga e desliga o brilho das luzes (halo).
 
 Parâmetros na URL: `?fps=1` mostra fps e resolução, `?fx=0` começa sem brilho, `?dpr=1.5` fixa a resolução, `?vib=0` tira a vibração no acerto.
@@ -41,6 +43,11 @@ Parâmetros na URL: `?fps=1` mostra fps e resolução, `?fx=0` começa sem brilh
 - `src/world.js`: o cenário (casarão, janelas em arco, árvore, cerca, grama).
 - `src/game.js`: shader de letras do herói, capa (pano verlet), faíscas, câmera, colisão.
 - `src/rig.js`: esqueleto do herói.
-- `src/anim/locomotion.js` e `src/anim/slash.js`: andar/correr/parado e combo de 3 golpes.
+- `src/anim/locomotion.js` e `src/anim/slash.js`: andar/correr/sprint/parado, combo de 3 golpes, defesa, esquiva, contra-ataque.
+- `src/anim/traverse.js`: poses de pulo, pouso, pendurado, subida e montado.
+- `src/traversal.js`: pulo, pouso nos telhados, agarrar beirada, subir.
+- `src/horse.js`: o cavalo (passo, trote, galope).
+- `src/combat/combat.js`: guardas, diretor de ataques (um por vez), aparar, esquivar, contra-atacar.
+- `docs/CONTRATO-v5.md`: como as partes da v5 se encaixam.
 - `docs/CONTRATO.md`: convenções do esqueleto e dos módulos de animação.
 - `docs/referencia.md`: estudo dos vídeos de referência.

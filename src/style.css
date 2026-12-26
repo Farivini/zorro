@@ -13,9 +13,19 @@ button:focus-visible{outline:2px solid var(--warm);outline-offset:2px}
 button:active{background:rgba(40,52,86,.9)}
 #fx[aria-pressed="true"]{color:var(--warm);border-color:#6a4a2a}
 #stick{position:absolute;left:0;bottom:0;width:55%;height:62%;pointer-events:auto;touch-action:none}
-#slash{position:absolute;right:max(18px,env(safe-area-inset-right));bottom:max(26px,env(safe-area-inset-bottom));width:92px;height:92px;border-radius:50%;pointer-events:auto;font-size:30px;background:rgba(255,138,42,.12);border:2px solid var(--warm);color:var(--warm);display:grid;place-items:center;line-height:1}
-#slash small{display:block;font-size:11px;font-weight:500;margin-top:2px}
+/* botões de ação em arco em volta do golpe (polegar direito) */
+#acts{position:absolute;right:max(14px,env(safe-area-inset-right));bottom:max(20px,env(safe-area-inset-bottom));width:210px;height:220px;pointer-events:none}
+.act{position:absolute;border-radius:50%;pointer-events:auto;display:grid;place-items:center;align-content:center;line-height:1;padding:0;touch-action:none;font-size:22px;width:64px;height:64px;background:rgba(20,28,48,.62);border:1px solid #3a4775}
+.act small{display:block;font-size:10px;font-weight:500;margin-top:2px;color:var(--dim)}
+.act.on{background:rgba(70,86,140,.85)}
+#slash{right:0;bottom:0;width:92px;height:92px;font-size:30px;background:rgba(255,138,42,.12);border:2px solid var(--warm);color:var(--warm)}
+#slash small{color:var(--warm)}
 #slash.hit{background:rgba(255,138,42,.4)}
+#jump{right:104px;bottom:2px}
+#parry{right:8px;bottom:104px}
+#dodge{right:92px;bottom:84px;width:58px;height:58px}
+#mount{right:16px;bottom:178px;width:58px;height:58px;border-color:#6a4a2a}
+#run[aria-pressed="true"]{color:var(--warm);border-color:#6a4a2a}
 #msg{position:absolute;inset:0;display:grid;place-items:center;text-align:center;padding:24px;color:var(--dim);font-size:14px;pointer-events:none}
 #msg.err{color:var(--warm)}
 #fps{position:absolute;left:max(12px,env(safe-area-inset-left));bottom:max(8px,env(safe-area-inset-bottom));color:var(--dim);font-size:11px}

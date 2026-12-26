@@ -159,6 +159,27 @@ export function createSlash(THREE, opts = {}) {
     st.end = st.T[5]; // fim da recuperação (o weight ainda cai por fallTail)
   }
   STRIKES[2].final = true;
+  // v5: contra-ataque (índice 3, fora do combo): mesmo traçado do golpe 1, mais
+  // aberto e mais rápido; o deslocamento até o alvo vem de S.moveVel (dash).
+  STRIKES.push({
+    tA: 0.13, tC: 0.07, tF: 0.17, tH: 0.22, tR: 0.3, final: true, noStretch: true, counter: true,
+    lunge: { peak: 0, pre: 0, post: 0.3 },
+    wind: mk({
+      p: [0.06, -0.35, 0], dy: -0.04, st: 0.7, s: [-0.02, -0.4, 0.05], c: [-0.04, -0.5, 0.05],
+      shR: [-1.45, -0.45, 0.95], elR: [-1.5, -0.02], wrR: [-0.55, -0.2],
+      shL: [-0.85, 0, 0.35], elL: -0.5, ff: 0.12,
+    }),
+    cont: mk({
+      p: [0.12, 0.15, 0], dy: -0.1, dz: 0.05, st: 1, s: [0.16, 0.2, -0.05], c: [0.15, 0.3, -0.06],
+      shR: [-0.95, 0.03, -0.38], elR: [-1.05, -0.02], wrR: [0.38, 0.2],
+      shL: [0.55, 0, 0.65], elL: -0.5, ff: 0.3,
+    }),
+    fol: mk({
+      p: [0.12, 0.45, 0], dy: -0.12, dz: 0.05, st: 1, s: [0.15, 0.5, -0.1], c: [0.18, 0.62, -0.1],
+      shR: [-0.3, 0.01, -0.05], elR: [-0.85, 0], wrR: [0.05, 0.05],
+      shL: [0.9, 0, 0.85], elL: -0.3, ff: 0.34,
+    }),
+  });
   STRIKES.forEach(prep);
 
   // ---------------- curvas ----------------
@@ -239,7 +260,16 @@ export function createSlash(THREE, opts = {}) {
     phase: 'idle', // 'antecipacao' | 'corte' | 'follow' | 'pausa' | 'recuperacao' | 'idle'
     params: P,
     strikes: STRIKES,
+    // v5
+    hits: 0, //          conta os contatos (cada golpe soma 1 no quadro do contato); quem usa compara com o valor anterior
+    hitKind: -1, //      índice do último golpe que fez contato (0,1,2 combo; 3 contra-ataque)
+    action: null, //     ação na tela: 'guard' | 'deflect' | 'block' | 'dodge' | 'hit' | 'stagger' | 'down' | 'windup' | null
+    actionT: 0, //       tempo (s) dentro da ação
+    guardHeld: false, // quem chama põe true enquanto segura defender (a guarda fica levantada)
+    moveVel: { x: 0, z: 0 }, // m/s no MUNDO: esquiva, dash do contra-ataque, recuos. O game soma no corpo.
+    counterActive: false, // true durante o golpe de contra-ataque
   };
+  S.dodgeVel = S.moveVel; // nome do contrato (é o mesmo objeto)
 
   // tempo do golpe: t é o relógio real desde o início; tau é o tempo na linha do tempo das chaves.
   // A antecipação pode ser esticada (tAe > tA) quando a pose de partida está longe da preparação,
@@ -249,12 +279,25 @@ export function createSlash(THREE, opts = {}) {
     return tt < tAe ? (tt * tA) / tAe : tt - (tAe - tA);
   };
   function start(i) {
+    // v5: se uma ação (defesa/esquiva/reação) está na tela, o golpe parte EXATAMENTE
+    // da pose mostrada (peso 1 na hora) e a ação acaba; sem ação, igual à v4.
+    if (actK !== null || aW > 0) {
+      capShown = true; haveOut = false; actK = null; aW = 0; mvK = 0; S.action = null;
+      S.weight = 1; wVel = 0;
+    }
     idx = i; t = 0; tau = 0; tAe = STRIKES[i].T[1]; hitDone = false; needCap = true;
     if (STRIKES[i].final) queued = 0; // o golpe final zera o buffer (não recomeça o combo sem novo aperto)
     S.active = true; S.comboIndex = i;
   }
 
-  S.trigger = function () {
+  S.trigger = function (force) {
+    if (typeof force === 'number' && force >= 0 && force < 3) {
+      // v5 (inimigos): começa o golpe pedido, cortando o que estiver acontecendo
+      if (S.active) { S.active = false; haveOut = false; capShown = true; S.weight = 1; wVel = 0; }
+      queued = 0;
+      start(force);
+      return;
+    }
     if (S.active) {
       if (tau >= STRIKES[idx].chainAt) start(idx < 2 ? idx + 1 : 0);
       else queued = Math.min(queued + 1, 2); // buffer (até 2 apertos): encadeia quando chegar a janela
@@ -264,7 +307,7 @@ export function createSlash(THREE, opts = {}) {
     }
   };
 
-  S.update = function (dt) {
+  function strikeUpdate(dt) {
     if (!(dt > 0)) dt = 0;
     if (!S.active) {
       sinceEnd += dt;
@@ -274,7 +317,7 @@ export function createSlash(THREE, opts = {}) {
     t += dt;
     tau = tauOf(t);
     let st = STRIKES[idx];
-    if (!hitDone && tau >= st.tHit) { hitDone = true; onHit(idx); }
+    if (!hitDone && tau >= st.tHit) { hitDone = true; S.hits++; S.hitKind = idx; onHit(idx); }
     if (queued > 0 && tau >= st.chainAt) {
       queued--;
       const carry = tau - st.chainAt; // mantém o tempo exato mesmo com dt grande
@@ -308,10 +351,10 @@ export function createSlash(THREE, opts = {}) {
     } else S.lunge = 0;
     S.trail = S.active && tau >= st.trailOn && tau <= st.trailOff;
     S.tau = tau;
-  };
+  }
 
   // escreve a pose. Roda DEPOIS de L.pose (que já escreveu a pose de andar).
-  S.pose = function (rig /* , dt */) {
+  function strikePose(rig) {
     if (!S.active && S.weight <= 0) { haveOut = false; return; }
     const st = STRIKES[idx];
     const wUp = S.weight, wLow = S.weight * P.legMix;
@@ -319,15 +362,21 @@ export function createSlash(THREE, opts = {}) {
     // captura a pose de partida. Encadeando: a pose do golpe anterior (que já está misturada na tela pelo weight,
     // então a continuidade é exata). Começando do zero: a pose que a locomoção acabou de escrever.
     if (needCap) {
-      for (let j = 0; j < NJ; j++) qCap[j].copy(haveOut ? qOut[j] : rig[JOINTS[j][0]].quaternion);
-      pelCap.copy(haveOut ? pelOut : rig.pelvis.position);
+      if (capShown && haveShown) {
+        for (let j = 0; j < NJ; j++) qCap[j].copy(qShown[j]);
+        pelCap.copy(pelShown);
+      } else {
+        for (let j = 0; j < NJ; j++) qCap[j].copy(haveOut ? qOut[j] : rig[JOINTS[j][0]].quaternion);
+        pelCap.copy(haveOut ? pelOut : rig.pelvis.position);
+      }
+      capShown = false;
       needCap = false;
       // estica a antecipação se a partida estiver longe da preparação (ex.: golpe 3 -> golpe 1)
       const W = st.wind;
       const tg = [[2, W[9], W[10], W[11]], [4, W[12], W[13], W[14]], [5, Math.min(0, W[15]), W[16], 0], [6, W[17], 0, W[18]], [7, W[19], W[20], W[21]]];
       let maxAng = 0;
       for (const [j, x, y, z] of tg) maxAng = Math.max(maxAng, qCap[j].angleTo(qTmp.setFromEuler(eul.set(x, y, z))));
-      tAe = Math.max(st.T[1], (1.5 * maxAng) / P.antVelMax);
+      tAe = st.noStretch ? st.T[1] : Math.max(st.T[1], (1.5 * maxAng) / P.antVelMax);
       tau = tauOf(t);
     }
 
@@ -383,7 +432,409 @@ export function createSlash(THREE, opts = {}) {
     pelOut.copy(pelPos);
     rig.pelvis.position.lerp(pelOut, wLow);
     haveOut = true;
+  }
+
+
+  // ============================================================================
+  // v5: DEFESA, ESQUIVA, CONTRA-ATAQUE E REAÇÕES (camada de ações) + POSTURA
+  // ============================================================================
+  // Ordem das camadas em S.pose (cada uma mistura por peso por cima da anterior):
+  //   locomoção (L.pose, antes) -> postura de luta (inimigos, stW) -> golpe (weight) -> ação (aW)
+  // Uma ação começa EXATAMENTE da pose que estava na tela (qShown, gravada no fim de
+  // cada S.pose) com peso 1 na hora e vai por chaves até a pose da ação; no fim o peso
+  // cai suave e revela o que está embaixo. Começar um golpe por cima de uma ação faz o
+  // mesmo no sentido contrário (start() acima). Sem nada disso o herói sai igual à v4.
+  //
+  // Canais das ações: os 24 do golpe + 24 pé D sobe | 25 pé E sobe | 26 pé D lado (x)
+  // | 27 pé E lado (x) | 28 pé E frente (z) | 29 cabeça (pitch extra).
+  const NA = 30;
+  function mkA(o, from) {
+    const a = new Float64Array(NA);
+    if (from) for (let i = 0; i < NCH; i++) a[i] = from[i];
+    const put = (i, v) => v && v.forEach((x, k) => (a[i + k] = x));
+    if (o.p) put(0, o.p);
+    if (o.dy != null) a[3] = o.dy;
+    if (o.dz != null) a[4] = o.dz;
+    if (o.st != null) a[5] = o.st;
+    if (o.s) put(6, o.s);
+    if (o.c) put(9, o.c);
+    if (o.shR) put(12, o.shR);
+    if (o.elR) put(15, o.elR);
+    if (o.wrR) put(17, o.wrR);
+    if (o.shL) put(19, o.shL);
+    if (o.elL != null) a[22] = o.elL;
+    if (o.ff != null) a[23] = o.ff;
+    if (o.lfR != null) a[24] = o.lfR;
+    if (o.lfL != null) a[25] = o.lfL;
+    if (o.fxR != null) a[26] = o.fxR;
+    if (o.fxL != null) a[27] = o.fxL;
+    if (o.fzL != null) a[28] = o.fzL;
+    if (o.hd != null) a[29] = o.hd;
+    return a;
+  }
+  // Poses (braço direito por IK offline: pulso e ponta da espada em alvos no espaço do root)
+  // guarda alta: lâmina atravessada na frente do peito/rosto, em diagonal, ponta para cima-esquerda
+  const A_GUARD = mkA({
+    p: [0.03, 0.1, 0], dy: -0.06, st: 0.6, s: [0.04, 0.15, 0], c: [0, 0.2, 0],
+    shR: [-0.25, 0.36, -0.85], elR: [-2.3, 0.01], wrR: [0.17, 0.05],
+    shL: [-0.1, 0, 0.32], elL: -0.55, hd: -0.03,
+  });
+  // desvio firme (aparada no tempo): bate a lâmina dele para cima e para fora
+  const A_DEFLECT = mkA({
+    p: [-0.05, -0.12, 0], dy: -0.04, st: 0.75, s: [-0.06, -0.15, 0], c: [-0.1, -0.25, 0],
+    shR: [-0.95, 0.05, 0.12], elR: [-1.41, 0], wrR: [-0.11, 0.11],
+    shL: [0.25, 0, 0.6], elL: -0.35, ff: -0.04, hd: -0.08,
+  });
+  const A_DEFLECT2 = mkA({
+    p: [-0.06, -0.18, 0], dy: -0.05, st: 0.8, s: [-0.08, -0.2, 0], c: [-0.12, -0.32, 0],
+    shR: [-1.15, 0.05, 0.3], elR: [-1.2, 0], wrR: [-0.05, 0.15],
+    shL: [0.3, 0, 0.7], elL: -0.3, ff: -0.05, hd: -0.06,
+  });
+  // bloqueio (defendeu fora do tempo): a guarda cede um pouco para trás
+  const A_BLOCK = mkA({
+    p: [-0.06, 0.12, 0], dy: -0.09, dz: -0.05, st: 0.75, s: [-0.05, 0.15, 0], c: [-0.12, 0.2, 0],
+    shR: [-0.05, 0.4, -0.74], elR: [-2.1, 0], wrR: [-0.02, 0.1],
+    shL: [-0.15, 0, 0.5], elL: -0.6, hd: 0.05,
+  });
+  // postura de luta (inimigo andando de lado): ponta da espada para o oponente
+  const A_STANCE = mkA({
+    p: [0.03, 0.12, 0], dy: -0.05, st: 0.55, s: [0.06, 0.1, 0], c: [0.02, 0.1, 0],
+    shR: [-0.01, 0, 0.01], elR: [-1.34, 0.03], wrR: [-0.61, 0],
+    shL: [0.15, 0, 0.3], elL: -0.55,
+  });
+  // desequilíbrio (foi aparado): braço da espada jogado para trás e para cima, tronco arqueado
+  const A_STAG1 = mkA({
+    p: [-0.12, -0.1, 0], dy: -0.02, st: 0.4, s: [-0.15, -0.2, 0], c: [-0.15, -0.3, 0],
+    shR: [-1.38, -0.46, -0.53], elR: [-1.75, -0.01], wrR: [0.17, -0.11],
+    shL: [0.45, 0, 1.0], elL: -0.3, ff: -0.08, hd: -0.22,
+  });
+  const A_STAG2 = mkA({
+    p: [-0.2, -0.15, 0.04], dy: -0.08, dz: -0.06, st: 0.6, s: [-0.2, -0.25, 0], c: [-0.18, -0.35, 0.04],
+    shR: [-1.6, -0.4, -0.65], elR: [-1.3, 0], wrR: [0.3, -0.15],
+    shL: [0.6, 0, 1.15], elL: -0.2, ff: -0.12, fzL: -0.12, lfL: 0.03, hd: -0.18,
+  });
+  // reação a golpe (de frente): recua com os braços abertos, depois curva para frente
+  const A_HIT1 = mkA({
+    p: [-0.18, 0, 0], dy: -0.06, st: 0.5, s: [-0.22, 0, 0], c: [-0.2, 0, 0],
+    shR: [-0.3, 0, -0.95], elR: [-0.6, 0], wrR: [0.3, 0],
+    shL: [0.25, 0, 0.95], elL: -0.4, ff: -0.06, hd: -0.28,
+  });
+  const A_HIT2 = mkA({
+    p: [0.12, 0, 0], dy: -0.11, dz: -0.04, st: 0.7, s: [0.22, 0, 0], c: [0.18, 0, 0],
+    shR: [-0.45, 0, -0.45], elR: [-1.1, 0], wrR: [-0.2, 0],
+    shL: [-0.2, 0, 0.45], elL: -0.8, ff: -0.1, hd: 0.12,
+  });
+  // queda: joelhos cedem e o corpo cai sentado para trás
+  const A_DOWN2 = mkA({
+    p: [-0.25, 0, 0], dy: -0.42, dz: -0.08, st: 0.7, s: [-0.2, 0, 0], c: [-0.15, 0, 0],
+    shR: [-0.2, 0, -0.9], elR: [-0.5, 0], wrR: [0.4, 0],
+    shL: [-0.1, 0, 0.9], elL: -0.4, ff: 0.15, hd: -0.25,
+  });
+  const A_DOWN3 = mkA({
+    p: [-0.9, 0, 0], dy: -0.6, dz: -0.3, st: 0.9, s: [-0.3, 0, 0], c: [-0.25, 0, 0],
+    shR: [-0.15, 0, -1.25], elR: [-0.3, 0], wrR: [0.5, 0],
+    shL: [-0.15, 0, 1.25], elL: -0.25, ff: 0.38, fzL: 0.28, hd: 0.35,
+  });
+  // braço da espada recolhido (esquiva)
+  // (lâmina para trás e para baixo, rente ao corpo: não aponta para a câmera nem raspa o chão)
+  const A_TUCK = { shR: [0.15, 0, -0.12], elR: [-0.5, 0], wrR: [1.6, 0], shL: [-0.3, 0, 0.25], elL: -0.9 };
+
+  // ações: chaves [tempo de chegada (s, desde o início), pose, curva]; hold = segura a última
+  // chave enquanto a condição valer; out = tempo (s) para o peso cair a 0 no fim; ms = fator
+  // de andar (moveScale) durante a ação
+  const KEYMAX = 5;
+  const keyT = new Float64Array(KEYMAX), keyE = new Int8Array(KEYMAX); // curva: 0 io, 1 out, 2 in
+  const keyP = Array.from({ length: KEYMAX }, () => new Float64Array(NA));
+  let nKeys = 0, actK = null, aT = 0, aOut = 0, aW = 0, aMs = 1, aOutT = 0.2, aHold = 0, aMinT = 0;
+  // aHold: 0 não segura; 1 guarda (segura enquanto guardHeld); 2 para sempre (queda); 3 windup (até trigger)
+  let mvK = 0, mvX = 0, mvZ = 0, mvA = 0, mvT = 0; // perfil de deslocamento: 0 nada, 1 seno (esquiva), 2 exponencial (recuo)
+  let dashOn = false, dashX = 0, dashZ = 0, dashPeak = 0, dashSpan = 0.2;
+  let capShown = false, haveShown = false, capAct = false;
+  const qShown = JOINTS.map(() => new THREE.Quaternion());
+  const pelShown = new THREE.Vector3();
+  const qCapA = JOINTS.map(() => new THREE.Quaternion());
+  const pelCapA = new THREE.Vector3();
+  const qA = JOINTS.map(() => new THREE.Quaternion());
+  const pelA = new THREE.Vector3();
+  const chA = new Float64Array(NA);
+  // 'out' é quadrática (sai com 2x a velocidade média): rápida, mas sem tranco no 1º quadro
+  const easeOut2 = (u) => 1 - (1 - u) * (1 - u);
+  const ease = (k, u) => (k === 1 ? easeOut2(u) : k === 2 ? u * u : smoother(u));
+
+  function key(i, tEnd, pose, curve) {
+    keyT[i] = tEnd; keyE[i] = curve || 0;
+    keyP[i].set(pose);
+    nKeys = Math.max(nKeys, i + 1);
+    return keyP[i];
+  }
+  function cancelStrike() {
+    S.active = false; S.weight = 0; wVel = 0; haveOut = false; queued = 0; lastIdx = -1;
+    S.trail = false; S.lunge = 0; dashOn = false; S.counterActive = false;
+  }
+  function begin(kind, ms, outT, hold, minT) {
+    cancelStrike();
+    actK = kind; aT = 0; aOut = 0; aW = 1; aMs = ms; aOutT = outT; aHold = hold || 0; aMinT = minT || 0;
+    nKeys = 0; capAct = true; mvK = 0;
+    S.action = kind; S.actionT = 0;
+  }
+  function move(kind, x, z, amp, T) { mvK = kind; mvX = x; mvZ = z; mvA = amp; mvT = T; }
+  // mundo -> local do corpo (face = yaw do root)
+  let lx = 0, lz = 0;
+  function toLocal(wx, wz, face) {
+    const c = Math.cos(face || 0), s = Math.sin(face || 0);
+    lx = wx * c - wz * s; lz = wx * s + wz * c;
+    const n = Math.hypot(lx, lz) || 1;
+    lx /= n; lz /= n;
+  }
+
+  // ---- API ----
+  // Defender: levanta a guarda. Fica enquanto S.guardHeld (mínimo 0.5 s: um toque cedo ainda bloqueia).
+  S.parry = function () {
+    if (actK === 'guard' || actK === 'block' || actK === 'deflect') { aMinT = Math.max(aMinT, aT + 0.3); return; }
+    begin('guard', 0.35, 0.18, 1, 0.5);
+    key(0, 0.1, A_GUARD, 1);
+  };
+  // Choque de lâminas na guarda. strong = aparada no tempo (desvio curto e firme); senão bloqueio
+  // (a guarda cede e o corpo escorrega um pouco). (fx,fz) opcional = direção no mundo DE ONDE veio o golpe.
+  S.deflect = function (strong, fx, fz) {
+    const has = fx != null && (fx !== 0 || fz !== 0);
+    if (strong) {
+      begin('deflect', 0.2, 0.2, 1, 0.42);
+      key(0, 0.065, A_DEFLECT, 1);
+      key(1, 0.17, A_DEFLECT2, 0);
+      key(2, 0.42, A_GUARD, 0);
+      if (has) move(2, -fx, -fz, 0.9, 0.08);
+    } else {
+      begin('block', 0.25, 0.18, 1, 0.28);
+      key(0, 0.06, A_BLOCK, 1);
+      key(1, 0.28, A_GUARD, 0);
+      if (has) move(2, -fx, -fz, 2.2, 0.1);
+    }
+  };
+  // Esquiva: (dx,dz) direção no MUNDO, face = yaw atual do corpo. ~0.34 s, ~2 m.
+  S.dodge = function (dx, dz, face, dist) {
+    const n = Math.hypot(dx, dz) || 1;
+    dx /= n; dz /= n;
+    toLocal(dx, dz, face);
+    begin('dodge', 0, 0.16, 0, 0);
+    const D = dist == null ? 2.0 : dist, T = 0.3;
+    move(1, dx, dz, (D * Math.PI) / (2 * T), T); // integral de A·sin(πt/T) em [0,T] = 2AT/π = D
+    // agacha e empurra (inclina para o lado da esquiva)
+    key(0, 0.075, mkA({ p: [0.22 * lz + 0.08, 0, -0.28 * lx], dy: -0.17, st: 0.8, s: [0.16, 0, 0], c: [0.1, 0, 0], ...A_TUCK, hd: 0.05 }), 1);
+    // no ar: encolhe, pés sobem e ficam para trás da direção
+    key(1, 0.17, mkA({ p: [0.28 * lz + 0.1, -0.15 * lx, -0.36 * lx], dy: -0.07, st: 0.6, s: [0.3, 0, -0.08 * lx], c: [0.16, 0, 0], ...A_TUCK,
+      lfR: 0.2, lfL: 0.26, fxR: -0.1 * lx, fxL: -0.1 * lx, ff: -0.12 * lz, fzL: -0.12 * lz, hd: 0.1 }), 0);
+    key(2, 0.29, mkA({ p: [0.12 * lz + 0.08, 0, -0.12 * lx], dy: -0.2, st: 1, s: [0.18, 0, 0], c: [0.1, 0, 0], ...A_TUCK, hd: 0.04 }), 0);
+    key(3, 0.46, A_STANCE, 0);
+  };
+  // Contra-ataque: golpe forte e rápido; (dx,dz) direção no mundo até o alvo, dist = metros a percorrer até o contato.
+  S.counter = function (dx, dz, dist) {
+    const n = Math.hypot(dx, dz) || 1;
+    if (S.active) { S.active = false; haveOut = false; capShown = true; S.weight = 1; wVel = 0; }
+    queued = 0;
+    start(3);
+    const st = STRIKES[3];
+    dashX = dx / n; dashZ = dz / n;
+    dashSpan = st.tHit; // chega no alvo no quadro do contato
+    dashPeak = (2 * Math.max(0, Math.min(dist || 0, 3.2))) / dashSpan; // integral de A·sin²(πt/T) em [0,T] = AT/2
+    dashOn = true;
+    S.counterActive = true;
+  };
+  // Levou golpe: (fx,fz) = direção no mundo DE ONDE veio o golpe (do corpo para o atacante).
+  S.hitReact = function (fx, fz, face, power) {
+    toLocal(fx, fz, face);
+    const k = power == null ? 1 : power;
+    begin('hit', 0.2, 0.2, 0, 0);
+    // lado do golpe: torce e inclina para longe dele; de trás inverte o arco
+    const tw = -lx * 0.35 * k, back = lz >= -0.3 ? 1 : -1;
+    const h1 = key(0, 0.075, A_HIT1, 1);
+    h1[0] *= back * k; h1[6] *= back * k; h1[9] *= back * k;
+    h1[7] += tw; h1[10] += tw; h1[2] += 0.2 * lx * k; h1[11] += 0.15 * lx * k;
+    const h2 = key(1, 0.24, A_HIT2, 0);
+    h2[7] += 0.5 * tw; h2[10] += 0.5 * tw;
+    key(2, 0.5, A_STANCE, 0);
+    move(2, -fx, -fz, 2.4 * k, 0.12);
+  };
+  // Desequilíbrio depois de ser aparado (inimigo): (fx,fz) = de onde veio a força.
+  S.stagger = function (fx, fz, face, dur) {
+    toLocal(fx, fz, face);
+    const T = dur == null ? 0.95 : dur;
+    begin('stagger', 0, 0.25, 0, 0);
+    key(0, 0.1, A_STAG1, 1);
+    key(1, 0.45, A_STAG2, 0);
+    key(2, Math.max(0.6, T), A_STANCE, 0);
+    move(2, -fx, -fz, 1.6, 0.2);
+  };
+  // Queda (fica no chão até reset()/outra ação).
+  S.down = function (fx, fz, face) {
+    toLocal(fx, fz, face);
+    begin('down', 0, 0.3, 2, 0);
+    key(0, 0.09, A_HIT1, 1);
+    key(1, 0.42, A_DOWN2, 0);
+    const d3 = key(2, 0.78, A_DOWN3, 2);
+    d3[1] += 0.25 * lx; d3[2] += 0.15 * lx;
+    move(2, -fx, -fz, 2.6, 0.22);
+  };
+  // Inimigo prepara o golpe k (0..2) e segura a preparação até trigger(k). Começa da pose da tela.
+  S.windup = function (k, dur) {
+    begin('windup', 0.25, 0.15, 3, 0);
+    const w = key(0, dur == null ? 0.22 : dur, STRIKES[k].wind, 1);
+    // espada mais alta que a preparação do golpe (a ameaça lê de longe); o trigger(k) depois
+    // gira só ~0.25 rad até a preparação de verdade, então a antecipação não estica
+    w[12] -= 0.22; w[15] -= 0.12; w[3] -= 0.02; w[29] = -0.04;
+  };
+  // Para qualquer ação/golpe já (volta à locomoção sem mistura). Para reset.
+  S.clear = function () {
+    cancelStrike(); actK = null; aW = 0; mvK = 0; S.action = null; haveShown = false; stW = 0; stWt = 0;
+    S.moveVel.x = 0; S.moveVel.z = 0;
   };
 
+  // ---- postura de luta (inimigos) ----
+  // S.setStance(peso alvo 0..1, vx, vz local m/s): pés dão passinhos de lado/frente/trás no ritmo
+  // da distância andada (sem patinar), o corpo fica de frente para o oponente.
+  let stW = 0, stWt = 0, svx = 0, svz = 0, svxT = 0, svzT = 0, sPh = 0, sAmp = 0, sClock = 0;
+  const STRIDE = 0.56;
+  S.setStance = function (w, vx, vz) { stWt = w; svxT = vx || 0; svzT = vz || 0; };
+  S.stanceWeight = 0;
+
+  S.update = function (dt) {
+    if (!(dt > 0)) dt = 0;
+    strikeUpdate(dt);
+    // dash do contra-ataque (no mundo)
+    let vx = 0, vz = 0;
+    if (dashOn) {
+      if (S.active && idx === 3 && tau < dashSpan) {
+        const sn = Math.sin((Math.PI * tau) / dashSpan);
+        vx += dashX * dashPeak * sn * sn; vz += dashZ * dashPeak * sn * sn;
+      } else if (!(S.active && idx === 3)) { dashOn = false; }
+    }
+    S.counterActive = S.active && idx === 3;
+    if (actK !== null) {
+      aT += dt;
+      S.actionT = aT;
+      const tEnd = keyT[nKeys - 1];
+      const holding = aT < aMinT || aHold === 2 || aHold === 3 || (aHold === 1 && S.guardHeld);
+      if (aT >= tEnd && !holding) {
+        // tempo exato desde a soltura (não "um quadro inteiro"): igual em 30 ou 120 fps
+        aOut = aOut === 0 ? Math.min(dt, aT - Math.max(tEnd, aMinT)) : aOut + dt;
+        aW = 1 - smoother(clamp01(aOut / aOutT));
+        if (aOut >= aOutT) { actK = null; aW = 0; S.action = null; }
+      } else { aOut = 0; aW = 1; }
+      // deslocamento da ação
+      if (mvK === 1 && aT < mvT) {
+        const v = mvA * Math.sin((Math.PI * aT) / mvT);
+        vx += mvX * v; vz += mvZ * v;
+      } else if (mvK === 2) {
+        const v = mvA * Math.exp(-aT / mvT);
+        if (v > 0.02) { vx += mvX * v; vz += mvZ * v; }
+      }
+      S.moveScale = Math.min(S.moveScale, 1 - (1 - aMs) * aW);
+    }
+    S.moveVel.x = vx; S.moveVel.z = vz;
+    // postura: peso e velocidade com aproximação exponencial (igual em qualquer FPS)
+    const ks = 1 - Math.exp(-7 * dt), kv = 1 - Math.exp(-9 * dt);
+    stW += (stWt - stW) * ks;
+    if (stW < 0.002 && stWt === 0) stW = 0;
+    svx += (svxT - svx) * kv; svz += (svzT - svz) * kv;
+    const sp = Math.hypot(svx, svz);
+    sPh = (sPh + (sp * dt) / STRIDE) % 1;
+    sAmp += (Math.min(1, sp / 0.35) - sAmp) * (1 - Math.exp(-10 * dt));
+    sClock += dt;
+    S.stanceWeight = stW;
+  };
+
+  // canais -> quaternions das juntas (mesma tradução do golpe) + pernas por IK
+  function poseQuats(c, rig, outQ, outPel) {
+    const E = euls;
+    E[0][0] = c[0]; E[0][1] = c[1]; E[0][2] = c[2];
+    E[1][0] = c[6]; E[1][1] = c[7]; E[1][2] = c[8];
+    E[2][0] = c[9]; E[2][1] = c[10]; E[2][2] = c[11];
+    E[3][0] = -0.55 * (c[0] + c[6] + c[9]) + 0.06 + c[29];
+    E[3][1] = -0.6 * (c[1] + c[7] + c[10]);
+    E[3][2] = -0.5 * (c[2] + c[8] + c[11]);
+    E[4][0] = c[12]; E[4][1] = c[13]; E[4][2] = c[14];
+    E[5][0] = Math.min(0, c[15]); E[5][1] = c[16]; E[5][2] = 0;
+    E[6][0] = c[17]; E[6][1] = 0; E[6][2] = c[18];
+    E[7][0] = c[19]; E[7][1] = c[20]; E[7][2] = c[21];
+    E[8][0] = Math.min(0, c[22]); E[8][1] = 0; E[8][2] = 0;
+    outPel.set(0, rig.rest.pelvisY + c[3], c[4]);
+    mPel.compose(outPel, qTmp.setFromEuler(eul.set(c[0], c[1], c[2])), one);
+    mInv.copy(mPel).invert();
+    const s = c[5];
+    footR.set(BASE.xR - 0.03 * s + c[26], 0.05 + c[24], BASE.zR - 0.04 * s + c[23]);
+    footL.set(BASE.xL + 0.03 * s + c[27], 0.05 + c[25], BASE.zL - 0.13 * s + c[28]);
+    legIK(-1, footR, legR);
+    legIK(1, footL, legL);
+    const pp = c[0];
+    E[9][0] = legR[0]; E[9][1] = 0; E[9][2] = legR[1];
+    E[10][0] = legR[2]; E[10][1] = 0; E[10][2] = 0;
+    E[11][0] = -(pp + legR[0] + legR[2]); E[11][1] = BASE.yawR; E[11][2] = -legR[1];
+    E[12][0] = legL[0]; E[12][1] = 0; E[12][2] = legL[1];
+    E[13][0] = legL[2]; E[13][1] = 0; E[13][2] = 0;
+    E[14][0] = -(pp + legL[0] + legL[2]); E[14][1] = BASE.yawL * (1 - 0.4 * s); E[14][2] = -legL[1];
+    for (let j = 0; j < NJ; j++) outQ[j].setFromEuler(eul.set(E[j][0], E[j][1], E[j][2]));
+  }
+
+  // pé da postura: apoio (anda para trás no ritmo do corpo) e balanço (volta pela frente, sobe)
+  let fo = 0, fl = 0;
+  function shuffleFoot(p) {
+    const A = STRIDE / 4;
+    if (p < 0.5) { fo = A * (1 - 4 * p); fl = 0; }
+    else { const u = (p - 0.5) / 0.5; fo = -A + 2 * A * smooth(u); fl = 0.06 * Math.sin(Math.PI * u); }
+  }
+
+  function stanceLayer(rig) {
+    if (stW <= 0) return;
+    chA.set(A_STANCE);
+    const sp = Math.hypot(svx, svz);
+    const dx = sp > 1e-4 ? svx / sp : 0, dz = sp > 1e-4 ? svz / sp : 0;
+    shuffleFoot(sPh);
+    chA[26] += dx * fo * sAmp; chA[23] += dz * fo * sAmp; chA[24] += fl * sAmp;
+    shuffleFoot((sPh + 0.5) % 1);
+    chA[27] += dx * fo * sAmp; chA[28] += dz * fo * sAmp; chA[25] += fl * sAmp;
+    // respiração e inclinação na direção do passo
+    chA[9] += 0.018 * Math.sin(sClock * 2.3);
+    chA[3] += -0.012 * sAmp * Math.abs(Math.sin(Math.PI * 2 * sPh));
+    chA[2] += -0.05 * dx * sAmp; chA[0] += 0.05 * dz * sAmp;
+    poseQuats(chA, rig, qA, pelA);
+    for (let j = 0; j < NJ; j++) rig[JOINTS[j][0]].quaternion.slerp(qA[j], stW);
+    rig.pelvis.position.lerp(pelA, stW);
+  }
+
+  function actionLayer(rig) {
+    if (actK === null && aW <= 0) return;
+    if (capAct) {
+      for (let j = 0; j < NJ; j++) qCapA[j].copy(haveShown ? qShown[j] : rig[JOINTS[j][0]].quaternion);
+      pelCapA.copy(haveShown ? pelShown : rig.pelvis.position);
+      capAct = false;
+    }
+    // em que chave estamos
+    let k = 0;
+    while (k < nKeys - 1 && aT >= keyT[k]) k++;
+    const t0 = k === 0 ? 0 : keyT[k - 1], t1 = keyT[k];
+    const u = ease(keyE[k], clamp01((aT - t0) / Math.max(1e-4, t1 - t0)));
+    if (k === 0) {
+      poseQuats(keyP[0], rig, qA, pelA);
+      for (let j = 0; j < NJ; j++) qA[j].copy(qTmp.copy(qCapA[j]).slerp(qA[j], u));
+      pelA.copy(vTmp.copy(pelCapA).lerp(pelA, u));
+    } else {
+      const a = keyP[k - 1], b = keyP[k];
+      for (let i = 0; i < NA; i++) chA[i] = a[i] + (b[i] - a[i]) * u;
+      poseQuats(chA, rig, qA, pelA);
+    }
+    for (let j = 0; j < NJ; j++) rig[JOINTS[j][0]].quaternion.slerp(qA[j], aW);
+    rig.pelvis.position.lerp(pelA, aW);
+  }
+
+  // escreve a pose. Roda DEPOIS de L.pose (que já escreveu a pose de andar).
+  S.pose = function (rig /* , dt */) {
+    stanceLayer(rig);
+    strikePose(rig);
+    actionLayer(rig);
+    // grava o que ficou na tela (ponto de partida exato da próxima ação/golpe)
+    for (let j = 0; j < NJ; j++) qShown[j].copy(rig[JOINTS[j][0]].quaternion);
+    pelShown.copy(rig.pelvis.position);
+    haveShown = true;
+  };
   return S;
 }

@@ -545,9 +545,12 @@ export function createGame(opt) {
     // combate: só no chão; quem dispara golpe, defesa e esquiva do herói é o combate
     combatIn.mx = input.mx; combatIn.my = input.my; combatIn.attack = input.attack;
     combatIn.parry = input.parry; combatIn.parryHeld = input.parryHeld; combatIn.dodge = input.dodge;
-    heroInfo.x = state.x; heroInfo.z = state.z; heroInfo.face = state.face; heroInfo.state = heroState; heroInfo.busy = false;
+    // em cima de telhado conta como fora do plano da luta: guardas no chão não alcançam e ele não alcança os guardas
+    const elevated = !mountState && trav.pos.y > 0.6;
+    heroInfo.x = state.x; heroInfo.z = state.z; heroInfo.y = mountState ? 0 : trav.pos.y; heroInfo.face = state.face;
+    heroInfo.state = elevated && heroState === 'ground' ? 'roof' : heroState; heroInfo.busy = false;
     combat.update(adt, combatIn, heroInfo);
-    if (input.attack && heroState === 'air') slashA.trigger(); // golpe no ar também vale
+    if (input.attack && (heroState === 'air' || (heroState === 'ground' && elevated))) slashA.trigger(); // golpe no ar/telhado também vale
     if (combat.heroFace !== null && heroState === 'ground') loco.setFace(combat.heroFace);
 
     // montar: perto do cavalo no chão, ou caindo em cima da sela (pulo do telhado)
@@ -597,6 +600,15 @@ export function createGame(opt) {
       const lock = ts === 'hang' || ts === 'climb';
       const v = loco.update(adt, input, { screenRight, screenUp, moveScale: slashA.moveScale, lunge: slashA.lunge, air: ts === 'air', lock });
       horiz.vx = v.vx + combat.heroMove.vx; horiz.vz = v.vz + combat.heroMove.vz;
+      if (ts === 'air') {
+        // no ar: mantém o impulso do pulo, mas o joystick dá o alvo do controle aéreo (a travessia limita a aceleração)
+        const sx = screenRight.x * input.mx + screenUp.x * input.my, sz = screenRight.z * input.mx + screenUp.z * input.my;
+        const m = Math.hypot(sx, sz);
+        if (m > 0.15) {
+          const sp = Math.max(Math.hypot(trav.vel.x, trav.vel.z), 3) * Math.min(1, m);
+          horiz.vx = sx / m * sp; horiz.vz = sz / m * sp;
+        } else { horiz.vx = trav.vel.x; horiz.vz = trav.vel.z; }
+      }
       if (lock) {
         // pendurado: a locomoção está travada, então a intenção vem direto do joystick (subir/soltar)
         horiz.vx = (screenRight.x * input.mx + screenUp.x * input.my) * 2;

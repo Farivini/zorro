@@ -17,6 +17,7 @@ button:active{background:rgba(40,52,86,.9)}
 #acts{position:absolute;right:max(14px,env(safe-area-inset-right));bottom:max(20px,env(safe-area-inset-bottom));width:210px;height:220px;pointer-events:none}
 .act{position:absolute;border-radius:50%;pointer-events:auto;display:grid;place-items:center;align-content:center;line-height:1;padding:0;touch-action:none;font-size:22px;width:64px;height:64px;background:rgba(20,28,48,.62);border:1px solid #3a4775}
 .act small{display:block;font-size:10px;font-weight:500;margin-top:2px;color:var(--dim)}
+.act[hidden]{display:none}
 .act.on{background:rgba(70,86,140,.85)}
 #slash{right:0;bottom:0;width:92px;height:92px;font-size:30px;background:rgba(255,138,42,.12);border:2px solid var(--warm);color:var(--warm)}
 #slash small{color:var(--warm)}

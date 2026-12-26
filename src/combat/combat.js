@@ -175,7 +175,7 @@ export function createCombat(THREE, ctx) {
   let faceGoal = null, faceCur = 0, faceHoldUntil = 0, faceTrack = null;
   let assistUntil = 0, assistVx = 0, assistVz = 0;
   let respawnAt = -1;
-  let hx = 0, hz = 0, hface = 0, heroOk = true;
+  let hx = 0, hz = 0, hy = 0, hface = 0, heroOk = true;
 
   const K = {
     params: P,
@@ -316,6 +316,8 @@ export function createCombat(THREE, ctx) {
     HS.trigger();
   }
   function heroContact(kind) {
+    // guardas ficam no chão: golpe dado de cima de um telhado (ou alto no pulo) não alcança
+    if (hy > 0.6) return;
     if (kind === 3) {
       const e = counterTarget;
       counterTarget = null;
@@ -678,7 +680,7 @@ export function createCombat(THREE, ctx) {
     now += dt;
     input = input || {};
     hi = hi || {};
-    hx = hi.x || 0; hz = hi.z || 0; hface = hi.face || 0;
+    hx = hi.x || 0; hz = hi.z || 0; hy = hi.y || 0; hface = hi.face || 0;
     heroOk = (hi.state == null || hi.state === 'ground') && !hi.busy;
 
     // acordar / soltar

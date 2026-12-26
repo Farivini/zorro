@@ -1,0 +1,29 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="theme-color" content="#060a13">
+<meta name="description" content="Cena de teste: um espadachim mascarado desenhado com letras ASCII coladas em 3D.">
+<title>O mascarado em ASCII</title>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="ui">
+  <div id="top">
+    <div id="info"><b>O mascarado</b> · cena de teste<br><span id="hint">Toque à esquerda para andar, botão laranja para golpear.</span><br><span id="hits"></span></div>
+    <div id="btns">
+      <button id="fx" aria-label="Ligar ou desligar o brilho" aria-pressed="true">*</button>
+      <button id="zout" aria-label="Afastar a câmera">−</button>
+      <button id="zin" aria-label="Aproximar a câmera">+</button>
+      <button id="full" aria-label="Tela cheia">[ ]</button>
+    </div>
+  </div>
+  <div id="stick"></div>
+  <button id="slash" aria-label="Golpe de espada">/<small>golpe</small></button>
+  <div id="msg">carregando as letras…</div>
+  <div id="fps" hidden></div>
+</div>
+<script type="module" src="/src/main.js"></script>
+</body>
+</html>

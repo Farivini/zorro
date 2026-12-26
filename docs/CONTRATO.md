@@ -1,6 +1,6 @@
 # Contrato da animação v1 (mascarado em ASCII)
 
-Código em /mnt/project-files/jogo/v1/. ES modules puros, sem build. three.js r160 (o módulo recebe THREE por parâmetro, nunca importa).
+Código em src/. ES modules; o módulo de animação recebe THREE por parâmetro e nunca importa (hoje three 0.187 via npm).
 Quem integra é a sessão principal (game.js, rig.js, index.html). Cada agente só escreve o SEU arquivo.
 
 ## Esqueleto (rig) — criado por rig.js
@@ -72,4 +72,4 @@ Janela de encadeamento; se não apertar, volta suave à pose do andar (weight ca
 ## Teste
 Cada agente testa o próprio módulo em Node com um rig falso (Groups do three em /tmp/tdeps/node_modules/three/build/three.module.js),
 simulando alguns segundos com dt variado, e confere: sem NaN, ângulos dentro de limites plausíveis, continuidade (sem saltos > 0.35 rad entre quadros a 60 fps).
-A sessão principal tem um harness que renderiza a cena em PNG (xvfb-run node /tmp/harness/run.mjs ...), pode ser usado depois da integração.
+A sessão principal tem um harness que renderiza a cena em PNG , pode ser usado depois da integração.

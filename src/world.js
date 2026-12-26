@@ -4,13 +4,36 @@
 // pedra na frente, cerca roxa com postes de luz quente, árvore de copa teal e
 // grama densa cobrindo o resto do chão.
 //
+// v5: à esquerda da praça entra uma rua com uma fileira de 5 casas baixas em
+// estilo colonial, de TELHADO PLANO andável (terraço com platibanda baixa),
+// beirais de 2,45 a 3,1 m e vãos de 1,6 a 3,2 m entre elas, para a travessia
+// pelos telhados. Jeitos de subir: caixotes empilhados (casa 1), um muro baixo
+// entre as casas 2 e 3, e uma escada com sacada (casa 5). As casas mais baixas
+// dá para agarrar pulando do chão. A cerca ganhou um portão (vão de 4 m) para o
+// cavalo sair para o campo.
+//
 // Tudo é geometria simples com MeshLambertMaterial (luz e cor normais) na
 // layer do cenário; o pipeline de letras transforma isso em ASCII depois.
 // Para o celular: poucos materiais (reaproveitados), cor por vértice para
 // variar o tom, a grama é um único InstancedMesh, nenhuma sombra/textura.
+// As casas novas reusam os materiais do casarão: no fim continua sendo uma
+// malha por material (separada em oclusor/chão).
 //
-// ctx: { THREE, scene, layer, addLight(x,y,z, raio, força, tremor, cor) }
-// retorna { circles: [[x,z,r]], limit }
+// ctx: { THREE, scene, layer, occLayer, addLight(x,y,z, raio, força, tremor, cor) }
+// retorna:
+//   circles: [[x, z, r, h]]  colisão no chão (como antes; h = altura do obstáculo,
+//                            o game.js antigo ignora). Inclui também círculos que
+//                            aproximam as caixas das casas novas (compatibilidade).
+//   solidCircles: [[x, z, r, h]] só os obstáculos redondos de verdade (casarão
+//                            girado, cerca, lampiões, troncos), SEM os das caixas:
+//                            é o que a travessia usa junto com walls.
+//   limit                    meia-largura do quadrado andável (game.js antigo)
+//   bounds: { minx, maxx, minz, maxz }  área andável no chão (substitui limit)
+//   platforms: [{ minx, maxx, minz, maxz, y }] topos andáveis (telhados, caixotes,
+//                            muro, degraus, sacada), caixas alinhadas aos eixos
+//   walls: [{ minx, maxx, minz, maxz, h }] volumes sólidos do chão até h
+//   spawn, horseSpawn: { x, z, face }   enemySpawns: [{ x, z }]
+//   houses: [{ minx, maxx, minz, maxz, h }] as casas da fileira (depuração)
 
 export function buildWorld(ctx) {
   const { THREE, scene, layer, addLight } = ctx;
@@ -20,6 +43,15 @@ export function buildWorld(ctx) {
   const rnd = () => {
     seed = (seed + 0x6d2b79f5) | 0;
     let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+  // segundo gerador só para os elementos novos (v5): assim a sequência do
+  // primeiro continua igual e a grama/arbustos antigos não mudam de lugar
+  let seed2 = 4242;
+  const rnd2 = () => {
+    seed2 = (seed2 + 0x6d2b79f5) | 0;
+    let t = Math.imul(seed2 ^ (seed2 >>> 15), 1 | seed2);
     t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
     return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
   };
@@ -94,13 +126,14 @@ export function buildWorld(ctx) {
   }
   // pinta a geometria com uma cor por vértice (mais escuro embaixo, ruído leve)
   function tint(geo, base, opt = {}) {
+    const R = opt.rand || rnd;
     const n = geo.attributes.position.count;
     const col = new Float32Array(n * 3);
     const c = new THREE.Color();
     const b = new THREE.Color(base);
     for (let i = 0; i < n; i++) {
       const y = geo.attributes.position.getY(i);
-      let k = 1 + (rnd() - 0.5) * (opt.noise || 0);
+      let k = 1 + (R() - 0.5) * (opt.noise || 0);
       if (opt.dark) k *= 1 - opt.dark * Math.max(0, Math.min(1, 1 - (y - (opt.y0 || 0)) / (opt.h || 1)));
       c.copy(b).multiplyScalar(k);
       col[i * 3] = c.r; col[i * 3 + 1] = c.g; col[i * 3 + 2] = c.b;
@@ -138,7 +171,7 @@ export function buildWorld(ctx) {
   scene.add(frame);
 
   const HOUSE = { s0: -5.8, s1: 9.0, depth: 7.4, wall: 4.6, ridge: 4.0 };
-  const T_FENCE = 11.3;
+  const T_FENCE = 12.1; // v5: 0,8 m mais longe da fachada (praça com ~10 m livres)
 
   // ---------- chão de grama (base) ----------
   {
@@ -198,6 +231,15 @@ export function buildWorld(ctx) {
   const winM = M('#3a1c06', '#ffa860', 0.78);
   const crossM = M('#8a7cc4', '#4a3a8c', 0.9);
   const doorM = M('#231d19');
+  // janela/porta em arco (largura w, altura h), no plano XY olhando +z
+  const archGeo = (w, h) => {
+    const s = new THREE.Shape();
+    const r = w / 2;
+    s.moveTo(-r, 0); s.lineTo(r, 0); s.lineTo(r, h - r);
+    s.absarc(0, h - r, r, 0, Math.PI, false);
+    s.lineTo(-r, 0);
+    return new THREE.ShapeGeometry(s, 8);
+  };
   {
     const { s0, s1, depth, wall, ridge } = HOUSE;
     const L = s1 - s0, cs = (s0 + s1) / 2;
@@ -235,14 +277,6 @@ export function buildWorld(ctx) {
     mesh(new THREE.BoxGeometry(0.6, 1.3, 0.6), pilM, s1 - 4.4, wall + ridge - 0.3, -depth / 2 - 1.4, frame);
 
     // janelas em arco, com caixilho em cruz, peitoril e pilastras entre elas
-    const archGeo = (w, h) => {
-      const s = new THREE.Shape();
-      const r = w / 2;
-      s.moveTo(-r, 0); s.lineTo(r, 0); s.lineTo(r, h - r);
-      s.absarc(0, h - r, r, 0, Math.PI, false);
-      s.lineTo(-r, 0);
-      return new THREE.ShapeGeometry(s, 8);
-    };
     const winG = archGeo(1.35, 2.35);
     const frameG = archGeo(1.65, 2.6);
     const doorG = archGeo(1.5, 2.7);
@@ -302,59 +336,302 @@ export function buildWorld(ctx) {
     mesh(new THREE.BoxGeometry(0.08, 1.5, 0.05), crossM, 0, 6.3, 2.15, g);
   }
 
+  // ---------- rua das casas baixas (v5: travessia pelos telhados) ----------
+  // Fileira ao longo de z, à esquerda da praça, com as fachadas olhando +x
+  // (para a câmera e para a praça). Tudo alinhado aos eixos: cada casa vira uma
+  // caixa de colisão (walls) e o terraço vira uma plataforma (platforms).
+  const platforms = [];
+  const walls = [];
+  const boxCircles = []; // círculos que imitam as caixas, só para o game.js antigo
+  // registra um volume sólido do chão até h que também é andável em cima
+  function solid(minx, maxx, minz, maxz, h) {
+    walls.push({ minx, maxx, minz, maxz, h });
+    platforms.push({ minx, maxx, minz, maxz, y: h });
+    // contorno de círculos (r 0.45 a cada ~0.5 m) para quem só entende círculos
+    const r = 0.45;
+    const edge = (x0, z0, x1, z1) => {
+      const L = Math.hypot(x1 - x0, z1 - z0);
+      const n = Math.max(1, Math.ceil(L / 0.5));
+      for (let i = 0; i <= n; i++) boxCircles.push([x0 + (x1 - x0) * i / n, z0 + (z1 - z0) * i / n, r, h]);
+    };
+    edge(minx, minz, maxx, minz); edge(maxx, minz, maxx, maxz);
+    edge(maxx, maxz, minx, maxz); edge(minx, maxz, minx, minz);
+  }
+  const solidCircles = []; // obstáculos redondos de verdade [x, z, r, h]
+
+  const X0 = -12.0; // linha das fachadas
+  const ROW = [
+    // z0..z1 = largura ao longo da rua, d = fundo, h = altura do terraço;
+    // wins: janelas da fachada (1 acesa, 0 veneziana fechada); door: posição da porta
+    // entre os vãos; side: janela acesa na lateral +z; chim: chaminé no terraço
+    { z0: -6.5, z1: -3.1, d: 4.4, h: 3.1, col: '#626b86', wins: [1, 1], door: 2, side: 1, chim: true },
+    { z0: -1.3, z1: 1.9, d: 4.0, h: 2.6, col: '#6a6684', wins: [1, 0], door: 1, side: 0 },
+    { z0: 3.5, z1: 7.3, d: 4.6, h: 2.8, col: '#5c6c84', wins: [1, 1, 0], door: 2, side: 1, chim: true },
+    { z0: 10.5, z1: 13.5, d: 4.2, h: 2.45, col: '#686e88', wins: [0, 1], door: 0, side: 1 },
+    { z0: 16.1, z1: 19.5, d: 4.4, h: 3.0, col: '#61667f', wins: [], door: -1, side: 0, sideDoor: true, chim: true },
+  ];
+  const houses = [];
+  const shutM = M('#3f5c5c'); // venezianas fechadas (teal apagado)
+  const rimM = M('#8f94b0');  // capa clara da platibanda e cunhais: desenha o contorno do telhado
+  const floorM = roofM; // piso do terraço: cor por vértice, mesmo material do telhado
+  // peça plana (janela/porta) virada para +x (fachada) ou +z (lateral)
+  function faceX(geo, m, x, y, z) { const me = mesh(geo, m, x, y, z); me.rotation.y = Math.PI / 2; return me; }
+  {
+    // janelas em arco abatido (eco das janelas do casarão, em tamanho de casa baixa)
+    const win = archGeo(0.72, 1.18), winF = archGeo(0.92, 1.3);
+    const winL = archGeo(0.66, 1.0), winFL = archGeo(0.84, 1.12);
+    const shut = new THREE.PlaneGeometry(0.34, 1.0).translate(0, 0.5, 0);
+    const shutL = new THREE.PlaneGeometry(0.31, 0.86).translate(0, 0.43, 0);
+    const doorG = archGeo(0.92, 2.0);
+    const doorFrameG = archGeo(1.12, 2.14);
+    const smallWin = archGeo(0.55, 0.78);
+    const smallFrame = archGeo(0.71, 0.9);
+    for (const H of ROW) {
+      const { z0, z1, d, h } = H;
+      const w = z1 - z0, zc = (z0 + z1) / 2, xb = X0 - d, xc = X0 - d / 2;
+      houses.push({ minx: xb, maxx: X0, minz: z0, maxz: z1, h });
+      solid(xb, X0, z0, z1, h);
+      // corpo (mais escuro embaixo, ruído leve)
+      const bh = h - 0.05;
+      mesh(tint(new THREE.BoxGeometry(d, bh, w, 8, 5, 8), H.col, { noise: 0.14, dark: 0.3, y0: -bh / 2, h: bh, rand: rnd2 }), wallM, xc, bh / 2, zc);
+      // piso do terraço (lajotas: ruído por quadrado de ~0.45 m, mais escuro que a parede)
+      mesh(tint(new THREE.BoxGeometry(d - 0.02, 0.05, w - 0.02, Math.ceil(d / 0.45), 1, Math.ceil(w / 0.45)), '#454a5e', { noise: 0.45, rand: rnd2 }), floorM, xc, h - 0.025, zc);
+      // platibanda (mureta de 0.25 m em volta do terraço, só visual)
+      const pc = '#' + new THREE.Color(H.col).multiplyScalar(1.12).getHexString();
+      const PH = 0.25, PT = 0.14;
+      const para = (sx, sz, x, z) => mesh(tint(new THREE.BoxGeometry(sx, PH, sz), pc, { noise: 0.1, rand: rnd2 }), wallM, x, h + PH / 2, z);
+      para(PT, w, X0 - PT / 2, zc); para(PT, w, xb + PT / 2, zc);
+      para(d - 2 * PT, PT, xc, z1 - PT / 2); para(d - 2 * PT, PT, xc, z0 + PT / 2);
+      // capa clara em toda a volta (o contorno do terraço aparece de longe)
+      mesh(new THREE.BoxGeometry(PT + 0.06, 0.05, w + 0.06), rimM, X0 - PT / 2, h + PH + 0.02, zc);
+      mesh(new THREE.BoxGeometry(PT + 0.06, 0.05, w + 0.06), rimM, xb + PT / 2, h + PH + 0.02, zc);
+      mesh(new THREE.BoxGeometry(d + 0.06, 0.05, PT + 0.06), rimM, xc, h + PH + 0.02, z1 - PT / 2);
+      mesh(new THREE.BoxGeometry(d + 0.06, 0.05, PT + 0.06), rimM, xc, h + PH + 0.02, z0 + PT / 2);
+      // pinhas nos cantos da frente (detalhe de platibanda colonial)
+      for (const zz of [z0 + 0.09, z1 - 0.09]) mesh(new THREE.BoxGeometry(0.2, 0.2, 0.2), rimM, X0 - 0.08, h + PH + 0.12, zz);
+      mesh(new THREE.BoxGeometry(0.2, 0.2, 0.2), rimM, xb + 0.09, h + PH + 0.12, z1 - 0.09);
+      // cornija (faixa clara no alto da parede) na fachada e na lateral +z
+      mesh(new THREE.BoxGeometry(0.12, 0.14, w + 0.14), trimM, X0 + 0.06, h - 0.14, zc);
+      mesh(new THREE.BoxGeometry(d + 0.14, 0.14, 0.12), trimM, xc, h - 0.14, z1 + 0.06);
+      // barrado escuro embaixo
+      mesh(new THREE.BoxGeometry(0.05, 0.45, w), darkM, X0 + 0.025, 0.225, zc);
+      mesh(new THREE.BoxGeometry(d, 0.45, 0.05), darkM, xc, 0.225, z1 + 0.025);
+      // cunhais (pilastras de canto) claros
+      const ph = h - 0.2;
+      mesh(new THREE.BoxGeometry(0.1, ph, 0.18), rimM, X0 + 0.05, ph / 2, z0 + 0.1);
+      mesh(new THREE.BoxGeometry(0.1, ph, 0.18), rimM, X0 + 0.05, ph / 2, z1 - 0.1);
+      mesh(new THREE.BoxGeometry(0.18, ph, 0.1), rimM, xb + 0.1, ph / 2, z1 + 0.05);
+      // chaminé no canto de trás do terraço (também é obstáculo lá em cima)
+      if (H.chim) {
+        const cx0 = xb + 0.25, cz0 = z0 + 0.25, cs = 0.55, ch = 0.95;
+        mesh(tint(new THREE.BoxGeometry(cs, ch, cs), '#626b86', { noise: 0.15, rand: rnd2 }), wallM, cx0 + cs / 2, h + ch / 2, cz0 + cs / 2);
+        mesh(new THREE.BoxGeometry(cs + 0.1, 0.08, cs + 0.1), rimM, cx0 + cs / 2, h + ch + 0.04, cz0 + cs / 2);
+        walls.push({ minx: cx0, maxx: cx0 + cs, minz: cz0, maxz: cz0 + cs, h: h + ch });
+        platforms.push({ minx: cx0, maxx: cx0 + cs, minz: cz0, maxz: cz0 + cs, y: h + ch });
+      }
+
+      // vãos da fachada: janelas e a porta, distribuídos na largura
+      const low = h < 2.55;
+      const n = H.wins.length + (H.door >= 0 ? 1 : 0);
+      let wi = 0;
+      for (let i = 0; i < n; i++) {
+        const z = z0 + w * (i + 0.5) / n;
+        if (i === H.door) {
+          faceX(doorFrameG, trimM, X0 + 0.015, 0, z);
+          faceX(doorG, doorM, X0 + 0.03, 0, z);
+          mesh(new THREE.BoxGeometry(0.4, 0.12, 1.2), pilM, X0 + 0.2, 0.06, z); // soleira
+          continue;
+        }
+        const lit = H.wins[wi++];
+        const y0 = low ? 0.85 : 0.95;
+        const hh = low ? 1.0 : 1.18;
+        faceX(low ? winFL : winF, trimM, X0 + 0.015, y0 - 0.08, z);
+        if (lit) {
+          faceX(low ? winL : win, winM, X0 + 0.03, y0, z);
+          mesh(new THREE.BoxGeometry(0.05, hh - 0.05, 0.07), crossM, X0 + 0.05, y0 + (hh - 0.05) / 2, z);
+          mesh(new THREE.BoxGeometry(0.05, 0.07, low ? 0.66 : 0.72), crossM, X0 + 0.05, y0 + hh * 0.5, z);
+        } else {
+          // venezianas fechadas (duas folhas)
+          const o = low ? 0.165 : 0.18;
+          faceX(low ? shutL : shut, shutM, X0 + 0.03, y0, z - o);
+          faceX(low ? shutL : shut, shutM, X0 + 0.03, y0, z + o);
+        }
+        mesh(new THREE.BoxGeometry(0.16, 0.08, 1.0), trimM, X0 + 0.06, y0 - 0.1, z); // peitoril
+      }
+      // lateral +z (vira para a câmera): uma janela alta ou a porta
+      if (H.sideDoor) {
+        mesh(doorFrameG, trimM, xc + 0.6, 0, z1 + 0.015);
+        mesh(doorG, doorM, xc + 0.6, 0, z1 + 0.03);
+        mesh(new THREE.BoxGeometry(1.2, 0.12, 0.4), pilM, xc + 0.6, 0.06, z1 + 0.2);
+        mesh(smallFrame, trimM, xc - 1.0, h - 1.45, z1 + 0.015);
+        mesh(smallWin, winM, xc - 1.0, h - 1.4, z1 + 0.03);
+      } else {
+        mesh(smallFrame, trimM, xc - 0.4, h - 1.45, z1 + 0.015);
+        mesh(smallWin, H.side ? winM : shutM, xc - 0.4, h - 1.4, z1 + 0.03);
+      }
+    }
+  }
+
+  // caixotes empilhados junto da casa 1 (degrau de 0.9 e pilha de 1.8)
+  function crate(minx, maxx, minz, maxz, y0, s) {
+    const cx = (minx + maxx) / 2, cz = (minz + maxz) / 2;
+    mesh(tint(new THREE.BoxGeometry(maxx - minx, s, maxz - minz, 2, 2, 2), '#6e5d48', { noise: 0.2, rand: rnd2 }), wallM, cx, y0 + s / 2, cz);
+    // ripas escuras na face +x e +z (viram traços)
+    mesh(new THREE.BoxGeometry(0.03, 0.08, maxz - minz), darkM, maxx + 0.01, y0 + s * 0.5, cz);
+    mesh(new THREE.BoxGeometry(maxx - minx, 0.08, 0.03), darkM, cx, y0 + s * 0.5, maxz + 0.01);
+  }
+  {
+    // pilha de dois encostada na fachada
+    crate(X0, X0 + 0.9, -4.25, -3.35, 0, 0.9);
+    crate(X0 + 0.02, X0 + 0.88, -4.22, -3.38, 0.9, 0.88);
+    solid(X0, X0 + 0.9, -4.25, -3.35, 1.78);
+    // um sozinho na frente (primeiro degrau)
+    crate(X0 + 0.9, X0 + 1.8, -4.3, -3.4, 0, 0.9);
+    solid(X0 + 0.9, X0 + 1.8, -4.3, -3.4, 0.9);
+    // um caixote solto mais adiante (decoração que também serve de degrau)
+    crate(X0 + 0.1, X0 + 0.85, 7.9, 8.65, 0, 0.75);
+    solid(X0 + 0.1, X0 + 0.85, 7.9, 8.65, 0.75);
+  }
+
+  // muro baixo entre as casas 2 e 3 (um pouco recuado da fachada)
+  {
+    const mx0 = X0 - 0.65, mx1 = X0 - 0.25, mz0 = 1.9, mz1 = 3.5, mh = 0.95;
+    mesh(tint(new THREE.BoxGeometry(mx1 - mx0, mh, mz1 - mz0, 1, 2, 4), '#5a6078', { noise: 0.16, dark: 0.3, y0: -mh / 2, h: mh, rand: rnd2 }), wallM, (mx0 + mx1) / 2, mh / 2, (mz0 + mz1) / 2);
+    mesh(new THREE.BoxGeometry(mx1 - mx0 + 0.08, 0.06, mz1 - mz0), trimM, (mx0 + mx1) / 2, mh + 0.03, (mz0 + mz1) / 2);
+    solid(mx0, mx1, mz0, mz1, mh);
+  }
+
+  // escada de pedra e sacada na casa 5 (sobe ao longo da fachada, de +z para -z)
+  {
+    const sx0 = X0, sx1 = X0 + 0.8;
+    const stoneM = M('#ffffff', null, 0, { vertexColors: true });
+    for (let k = 1; k <= 4; k++) {
+      const za = 17.7 + (4 - k) * 0.45, zb = za + 0.45, y = 0.3 * k;
+      mesh(tint(new THREE.BoxGeometry(sx1 - sx0, y, 0.45), '#5c5f6e', { noise: 0.2, dark: 0.25, y0: -y / 2, h: y, rand: rnd2 }), stoneM, (sx0 + sx1) / 2, y / 2, (za + zb) / 2);
+      mesh(new THREE.BoxGeometry(sx1 - sx0 + 0.04, 0.04, 0.47), trimM, (sx0 + sx1) / 2, y + 0.01, (za + zb) / 2);
+      solid(sx0, sx1, za, zb, y);
+    }
+    // sacada: base de pedra cheia + laje clara + guarda-corpo escuro
+    const bx0 = X0, bx1 = X0 + 1.1, bz0 = 16.3, bz1 = 17.7, by = 1.5;
+    mesh(tint(new THREE.BoxGeometry(bx1 - bx0, by - 0.12, bz1 - bz0, 2, 3, 3), '#585b6b', { noise: 0.2, dark: 0.3, y0: -(by - 0.12) / 2, h: by - 0.12, rand: rnd2 }), stoneM, (bx0 + bx1) / 2, (by - 0.12) / 2, (bz0 + bz1) / 2);
+    mesh(new THREE.BoxGeometry(bx1 - bx0 + 0.1, 0.12, bz1 - bz0 + 0.1), trimM, (bx0 + bx1) / 2, by - 0.06, (bz0 + bz1) / 2);
+    solid(bx0, bx1, bz0, bz1, by);
+    const railM = darkM;
+    const rp = new THREE.BoxGeometry(0.05, 0.7, 0.05);
+    for (let z = bz0 + 0.05; z <= bz1 - 0.04; z += 0.2) mesh(rp, railM, bx1 - 0.03, by + 0.35, z);
+    for (let x = bx0 + 0.25; x <= bx1 - 0.04; x += 0.2) mesh(rp, railM, x, by + 0.35, bz0 + 0.03);
+    mesh(new THREE.BoxGeometry(0.07, 0.06, bz1 - bz0), M('#5e5390'), bx1 - 0.03, by + 0.72, (bz0 + bz1) / 2);
+    mesh(new THREE.BoxGeometry(bx1 - bx0, 0.06, 0.07), M('#5e5390'), (bx0 + bx1) / 2, by + 0.72, bz0 + 0.03);
+    // porta de cima acesa, atrás da sacada
+    faceX(archGeo(1.0, 1.5), trimM, X0 + 0.015, by, 17.0);
+    faceX(archGeo(0.8, 1.35), winM, X0 + 0.03, by, 17.0);
+    mesh(new THREE.BoxGeometry(0.05, 1.3, 0.06), crossM, X0 + 0.05, by + 0.65, 17.0);
+  }
+
+  // rua de pedra na frente das casas (por baixo do pátio do casarão)
+  {
+    const Lx = 3.8, Lz = 27.5, cx = X0 + Lx / 2, cz = 6.6;
+    const geo = new THREE.PlaneGeometry(Lx, Lz, 20, 120);
+    geo.rotateX(-Math.PI / 2);
+    const n = geo.attributes.position.count;
+    const col = new Float32Array(n * 3);
+    const c = new THREE.Color();
+    const stone = new THREE.Color('#4f515d');
+    for (let i = 0; i < n; i++) {
+      const lx = geo.attributes.position.getX(i) + Lx / 2; // 0 na fachada
+      const lz = geo.attributes.position.getZ(i);
+      const row = Math.floor(lx / 0.42);
+      const fr = lx / 0.42 - row;
+      const fz = (lz + (row % 2) * 0.35) / 0.7;
+      const joint = fr < 0.18 ? 0.62 : Math.abs(fz - Math.round(fz)) < 0.1 ? 0.8 : 1;
+      const k = 0.85 + (rnd2() - 0.5) * 0.3;
+      const edge = Math.min(1, (Lx - lx) / 1.2, (Lz / 2 - Math.abs(lz)) / 2);
+      c.copy(stone).multiplyScalar(joint * k * (0.55 + 0.45 * Math.max(0, edge)));
+      col[i * 3] = c.r; col[i * 3 + 1] = c.g; col[i * 3 + 2] = c.b;
+    }
+    geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
+    mesh(geo, M('#ffffff', null, 0, { vertexColors: true }), cx, 0.006, cz);
+  }
+
+  // lampião de parede na casa 1 e poste na boca do beco entre as casas 4 e 5
+  const ROW_LIGHTS = [];
+  {
+    const lampWallM = M('#3a2008', '#ffc070', 2.6);
+    mesh(new THREE.BoxGeometry(0.4, 0.05, 0.05), darkM, X0 + 0.2, 2.55, -4.65);
+    mesh(new THREE.BoxGeometry(0.26, 0.34, 0.26), lampWallM, X0 + 0.34, 2.32, -4.65);
+    mesh(new THREE.ConeGeometry(0.24, 0.2, 4), darkM, X0 + 0.34, 2.58, -4.65).rotation.y = Math.PI / 4;
+    ROW_LIGHTS.push([X0 + 0.5, 2.25, -4.65, 4.6]);
+    const px = X0 + 1.15, pz = 14.8;
+    mesh(new THREE.CylinderGeometry(0.07, 0.11, 2.7, 8), M('#4c4856'), px, 1.35, pz);
+    mesh(new THREE.BoxGeometry(0.34, 0.42, 0.34), lampWallM, px, 2.88, pz);
+    mesh(new THREE.ConeGeometry(0.3, 0.25, 4), M('#4c4856'), px, 3.22, pz).rotation.y = Math.PI / 4;
+    ROW_LIGHTS.push([px, 2.85, pz, 5.0]);
+    solidCircles.push([px, pz, 0.4, 3.2]);
+  }
+  // está dentro de uma casa/rua? (para tirar grama, arbustos e árvores de cima)
+  const inRow = (x, z, m) => houses.some((b) => x > b.minx - m && x < b.maxx + m && z > b.minz - m && z < b.maxz + m);
+  const inStreet = (x, z) => x > X0 - 0.2 && x < X0 + 3.4 && z > -7.1 && z < 20.4;
+
   // ---------- cerca roxa entre o pátio e a grama ----------
+  // v5: começa mais à direita (abre a boca da rua) e tem um portão de 4 m
+  // (s entre 1 e 5) para o cavalo sair para o campo
   const fenceM = M('#8572c8', '#2e2460', 0.45);
   const capM = M('#3a2008', '#ffc070', 1.3);
+  const FENCE = { s0: -9, s1: 13, gate0: 1, gate1: 5 };
+  const inGate = (s) => s > FENCE.gate0 + 0.05 && s < FENCE.gate1 - 0.05;
   {
-    const s0 = -13, s1 = 13;
+    const { s0, s1, gate0, gate1 } = FENCE;
     const postG = new THREE.BoxGeometry(0.16, 1.15, 0.16);
     const capG = new THREE.BoxGeometry(0.2, 0.16, 0.2);
     const balG = new THREE.BoxGeometry(0.05, 0.8, 0.05);
     for (let s = s0; s <= s1 + 0.01; s += 2.0) {
+      if (inGate(s)) continue;
       mesh(postG, fenceM, s, 0.575, T_FENCE, frame);
       mesh(capG, capM, s, 1.22, T_FENCE, frame);
     }
     // balaústres finos entre os postes
     for (let s = s0 + 0.33; s < s1; s += 0.33) {
       if (Math.abs(((s - s0) % 2.0)) < 0.1) continue;
+      if (s > gate0 && s < gate1) continue;
       mesh(balG, fenceM, s, 0.45, T_FENCE, frame);
     }
-    // corrimãos
-    mesh(new THREE.BoxGeometry(s1 - s0, 0.08, 0.1), fenceM, 0, 0.98, T_FENCE, frame);
-    mesh(new THREE.BoxGeometry(s1 - s0, 0.06, 0.08), fenceM, 0, 0.18, T_FENCE, frame);
+    // corrimãos (dois trechos, um de cada lado do portão)
+    for (const [a, b] of [[s0, gate0], [gate1, s1]]) {
+      mesh(new THREE.BoxGeometry(b - a, 0.08, 0.1), fenceM, (a + b) / 2, 0.98, T_FENCE, frame);
+      mesh(new THREE.BoxGeometry(b - a, 0.06, 0.08), fenceM, (a + b) / 2, 0.18, T_FENCE, frame);
+    }
   }
 
   // ---------- lampiões ----------
   const postM = M('#4c4856');
   const lampM = M('#3a2008', '#ffc070', 2.6);
-  const LAMPS = [[-5.2, 2.4], [6.6, 2.6], [-2.4, 10.5]];
+  const LAMPS = [[-5.2, 2.4], [6.6, 2.6], [-2.4, 12.75]]; // v5: o terceiro ficou do lado de fora da cerca
   const lampCircles = [];
   LAMPS.forEach(([s, t]) => {
     const p = P(s, t);
     mesh(new THREE.CylinderGeometry(0.07, 0.11, 2.7, 8), postM, p.x, 1.35, p.z);
     mesh(new THREE.BoxGeometry(0.34, 0.42, 0.34), lampM, p.x, 2.88, p.z);
     mesh(new THREE.ConeGeometry(0.3, 0.25, 4), postM, p.x, 3.22, p.z).rotation.y = Math.PI / 4;
-    lampCircles.push([p.x, p.z, 0.4]);
+    lampCircles.push([p.x, p.z, 0.4, 3.3]);
   });
 
   // ---------- luzes pontuais (máx. 9) ----------
-  // 4 janelas iluminam a fachada e o caminho, 3 lampiões, 2 postes da cerca
+  // 3 janelas iluminam a fachada e o caminho, 3 lampiões, 1 poste da cerca e
+  // 2 na rua das casas baixas (v5: saíram a luz da empena e a do poste do portão;
+  // a janela da empena continua acesa pelo próprio material)
   [-4.2, 0.6, 5.4].forEach((s) => {
     const p = P(s, 1.3);
     addLight(p.x, 1.9, p.z, 4.2, 0.45, 0.04, '#ffa04a');
   });
-  {
-    const p = P(10.1, -3.7); // janela da empena
-    addLight(p.x, 2.0, p.z, 3.5, 0.5, 0.04, '#ffa04a');
-  }
   LAMPS.forEach(([s, t]) => {
     const p = P(s, t);
     addLight(p.x, 2.85, p.z, 5.0, 0.55, 0.1, '#ffae55');
   });
-  [3.0, 9.0].forEach((s) => {
-    const p = P(s, T_FENCE);
+  {
+    const p = P(9.0, T_FENCE);
     addLight(p.x, 1.4, p.z, 2.4, 0.3, 0.08, '#ffb060');
-  });
+  }
+  ROW_LIGHTS.forEach(([x, y, z, r]) => addLight(x, y, z, r, 0.55, 0.1, '#ffae55'));
 
   // ---------- árvores (copa teal) ----------
   const leafM = M('#ffffff', null, 0, { vertexColors: true });
@@ -380,16 +657,21 @@ export function buildWorld(ctx) {
     });
   }
   const TREES = [
-    [P(-7.3, -0.4), 1.4],
-    [P(-13.5, 7.0), 1.0],
+    // v5: as árvores perto da rua escondiam a rua e os telhados (a copa é
+    // oclusora); foram para trás da fileira, onde só aparecem por cima dos telhados
+    [{ x: -19.2, z: 13.7 }, 1.4],
+    [{ x: -18.8, z: 4.5 }, 1.0],
     [P(12.5, 1.5), 1.1],
-    [P(-6.0, -9.5), 1.3],
+    [{ x: -7.6, z: -13.4 }, 1.3], // v5: saiu do caminho dos caixotes
     [P(1.0, -10.5), 1.2],
-    [P(-9.0, 17.5), 1.1],
+    [{ x: -3.6, z: 17.2 }, 1.1], // v5: longe da boca da rua
     [P(17.0, 19.0), 1.0],
     [P(16.0, 9.0), 1.2],
   ];
-  TREES.forEach(([p, sc]) => tree(p.x, p.z, sc));
+  TREES.forEach(([p, sc]) => {
+    tree(p.x, p.z, sc);
+    solidCircles.push([p.x, p.z, 0.3 * sc, 99]); // tronco
+  });
 
   // ---------- arbustos e flores além da cerca ----------
   {
@@ -399,8 +681,10 @@ export function buildWorld(ctx) {
       const s = -16 + rnd() * 32, t = T_FENCE + 1.5 + rnd() * 9;
       const p = P(s, t);
       const g = tint(g0.clone(), rnd() < 0.5 ? '#4b7a6c' : '#5a6650', { noise: 0.5 });
+      const sx = 0.8 + rnd(), sy = 0.6 + rnd() * 0.5, sz = 0.8 + rnd();
+      if (inRow(p.x, p.z, 0.6) || inStreet(p.x, p.z) || inGate(s)) { g.dispose(); continue; }
       const b = mesh(g, bushM, p.x, 0.3, p.z);
-      b.scale.set(0.8 + rnd(), 0.6 + rnd() * 0.5, 0.8 + rnd());
+      b.scale.set(sx, sy, sz);
     }
     // florzinhas amarelas (pontos quentes, sem luz própria)
     const flowerG = new THREE.BoxGeometry(0.12, 0.12, 0.12);
@@ -408,6 +692,7 @@ export function buildWorld(ctx) {
     for (let i = 0; i < 26; i++) {
       const s = -15 + rnd() * 30, t = T_FENCE + 1 + rnd() * 10;
       const p = P(s, t);
+      if (inRow(p.x, p.z, 0.2) || inStreet(p.x, p.z)) continue;
       mesh(flowerG, flowerM, p.x, 0.25, p.z);
     }
   }
@@ -459,6 +744,8 @@ export function buildWorld(ctx) {
       const inPatio = s > -12 && s < 11.5 && t > -0.2 && t < T_FENCE + 0.1;
       const inHouse = s > HOUSE.s0 - 0.3 && s < HOUSE.s1 + 0.3 && t > -HOUSE.depth - 0.3 && t <= 0.2;
       if (inHouse || t < -HOUSE.depth - 3) continue;
+      if (inRow(x, z, 0.15)) continue;
+      if (inStreet(x, z) && x < X0 + 2.6) continue; // a rua fica limpa (borda da praça com tufos)
       if (inPatio) {
         const edgeD = Math.min(s + 12, 11.5 - s, T_FENCE - t);
         if (edgeD > 1.2 || rnd() < 0.6) continue;
@@ -484,20 +771,49 @@ export function buildWorld(ctx) {
   mergeStatic();
 
   // ---------- colisão ----------
-  // fachada e cerca bloqueiam com fileiras de círculos (só onde cabem no quadrado andável)
-  const limit = 7.1;
-  const circles = [];
-  const inside = (p) => Math.abs(p.x) < limit + 1 && Math.abs(p.z) < limit + 1;
+  // O casarão é girado: fica só com círculos (paredes e telhado inclinado não
+  // são andáveis). As casas da fileira, caixotes, muro, degraus e sacada são
+  // caixas (walls/platforms); para o game.js antigo elas também viram círculos.
+  const BIG = 99; // altura "infinita": ninguém pula por cima
+  // fachada do casarão
   for (let s = HOUSE.s0; s <= HOUSE.s1 + 0.01; s += 0.9) {
     const p = P(s, -0.2);
-    if (inside(p)) circles.push([p.x, p.z, 0.9]);
+    solidCircles.push([p.x, p.z, 0.9, BIG]);
   }
-  { const p = P(HOUSE.s1 + 0.4, -1.0); if (inside(p)) circles.push([p.x, p.z, 1.2]); }
+  { const p = P(HOUSE.s1 + 0.4, -1.0); solidCircles.push([p.x, p.z, 1.2, BIG]); }
+  // laterais e fundo do casarão (antes ninguém chegava lá; agora a rua dá a volta)
+  for (let t = -1.1; t >= -HOUSE.depth + 0.19; t -= 0.9) {
+    for (const s of [HOUSE.s0 + 0.2, HOUSE.s1 - 0.2]) { const p = P(s, t); solidCircles.push([p.x, p.z, 0.9, BIG]); }
+  }
+  for (let s = HOUSE.s0; s <= HOUSE.s1 + 0.01; s += 0.9) {
+    const p = P(s, -HOUSE.depth + 0.2);
+    solidCircles.push([p.x, p.z, 0.9, BIG]);
+  }
+  // torre do anexo
+  { const p = P(5.5, -11.5); solidCircles.push([p.x, p.z, 2.9, BIG]); }
   // postes da varanda
-  for (const sp of [-2.45, -0.05, 2.35, 4.75, 7.15]) { const p = P(sp, 1.0); if (inside(p)) circles.push([p.x, p.z, 0.35]); }
-  for (let s = -14; s <= 14; s += 0.9) {
+  for (const sp of [-2.45, -0.05, 2.35, 4.75, 7.15]) { const p = P(sp, 1.0); solidCircles.push([p.x, p.z, 0.35, 3.6]); }
+  // cerca (com o vão do portão)
+  for (let s = FENCE.s0 - 0.5; s <= FENCE.s1 + 0.5; s += 0.9) {
+    if (s > FENCE.gate0 + 0.2 && s < FENCE.gate1 - 0.2) continue;
     const p = P(s, T_FENCE + 0.3);
-    if (inside(p)) circles.push([p.x, p.z, 0.75]);
+    solidCircles.push([p.x, p.z, 0.75, 1.3]);
   }
-  return { circles: circles.concat(lampCircles), limit };
+  for (const c of lampCircles) solidCircles.push([c[0], c[1], c[2], 3.3]);
+
+  // área andável no chão (o quadrado do game.js antigo cobre a mesma região)
+  const bounds = { minx: -17.5, maxx: 15.5, minz: -15.5, maxz: 21.5 };
+  const limit = 21.5;
+  // game.js antigo: círculos de verdade + contorno das caixas
+  const circles = solidCircles.concat(boxCircles);
+
+  // ---------- pontos de partida ----------
+  // herói na boca da rua, olhando para as casas (a praça fica à direita na tela)
+  const spawn = { x: -8.4, z: 6.2, face: -Math.PI / 2 - 0.35 };
+  // cavalo e inimigos na praça aberta entre o casarão e a cerca
+  const ph = P(6.5, 6.5);
+  const horseSpawn = { x: ph.x, z: ph.z, face: Math.atan2(-U.x, -U.z) };
+  const enemySpawns = [P(-1.0, 7.0), P(3.0, 8.5), P(-5.0, 6.0), P(1.5, 4.2), P(5.5, 9.0)].map((p) => ({ x: p.x, z: p.z }));
+
+  return { circles, solidCircles, limit, bounds, platforms, walls, spawn, horseSpawn, enemySpawns, houses };
 }

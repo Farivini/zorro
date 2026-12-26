@@ -47,12 +47,24 @@ const opt = {
   pixelRatio: 1,
   hdr: false,
   onHit: (n, strong) => {
-    $('hits').textContent = 'golpes no boneco: ' + n;
+    hud.dummy = n; drawHud();
     $('slash').classList.add('hit');
     setTimeout(() => $('slash').classList.remove('hit'), 120);
     if (navigator.vibrate && params.get('vib') !== '0') navigator.vibrate(strong ? 28 : 14);
   },
 };
+const vib = (ms) => { if (navigator.vibrate && params.get('vib') !== '0') navigator.vibrate(ms); };
+const hud = { dummy: 0, down: 0, taken: 0 };
+function drawHud() {
+  const p = [];
+  if (hud.down) p.push('guardas derrubados: ' + hud.down);
+  if (hud.taken) p.push('golpes levados: ' + hud.taken);
+  if (hud.dummy) p.push('boneco: ' + hud.dummy);
+  $('hits').textContent = p.join(' · ');
+}
+opt.onEnemyDown = (f) => { hud.down = f.down; drawHud(); };
+opt.onHeroHit = (f) => { hud.taken = f.taken; drawHud(); vib(40); };
+opt.onClash = (s) => vib(10 + 30 * s);
 const game = createGame(opt);
 const pipe = createAsciiPipeline(THREE, renderer, game.atlas);
 const GLOW = pipe.params.glow;
@@ -97,7 +109,7 @@ function adapt(dt) {
 
 // ---------- teclado ----------
 const keys = new Set();
-if (!isCoarse) $('hint').textContent = 'WASD ou setas para andar, Shift corre, espaço golpeia, roda do mouse dá zoom.';
+if (!isCoarse) $('hint').textContent = 'WASD anda, Shift corre, espaço pula, J golpe, K defende (segure), L esquiva, E monta, roda dá zoom.';
 function keyAxes() {
   let x = 0, y = 0;
   if (keys.has('KeyA') || keys.has('ArrowLeft')) x -= 1;
@@ -108,7 +120,12 @@ function keyAxes() {
   return [x / m, y / m];
 }
 addEventListener('keydown', (e) => {
-  if (e.code === 'Space' || e.code === 'KeyJ' || e.code === 'KeyK') { if (!e.repeat) game.slash(); e.preventDefault(); return; }
+  const once = !e.repeat;
+  if (e.code === 'KeyJ' || e.code === 'Enter') { if (once) game.slash(); e.preventDefault(); return; }
+  if (e.code === 'Space') { if (once) game.input.jump = true; e.preventDefault(); return; }
+  if (e.code === 'KeyK') { if (once) game.input.parry = true; keys.add(e.code); return; }
+  if (e.code === 'KeyL' || e.code === 'KeyQ') { if (once) game.input.dodge = true; return; }
+  if (e.code === 'KeyE') { if (once) game.input.mount = true; return; }
   if (e.key === '+' || e.key === '=') { game.zoomBy(1.15); return; }
   if (e.key === '-' || e.key === '_') { game.zoomBy(1 / 1.15); return; }
   if (e.code.startsWith('Arrow')) e.preventDefault();
@@ -119,7 +136,7 @@ addEventListener('blur', () => keys.clear());
 canvas.addEventListener('wheel', (e) => { e.preventDefault(); game.zoomBy(e.deltaY < 0 ? 1.1 : 1 / 1.1); }, { passive: false });
 
 // ---------- joystick de toque (nipplejs) ----------
-const joy = { on: false, x: 0, y: 0 };
+const joy = { on: false, x: 0, y: 0, far: false };
 const stick = nipplejs.create({
   zone: $('stick'),
   mode: 'dynamic',
@@ -134,11 +151,28 @@ stick.on('move', (e) => {
   const v = e.data.vector, f = Math.min(1, e.data.force);
   const m = Math.hypot(v.x, v.y) || 1;
   joy.x = (v.x / m) * f; joy.y = (v.y / m) * f;
+  joy.far = e.data.force > 1.25; // arrastou além do anel: corre
 });
-stick.on('end', () => { joy.on = false; joy.x = 0; joy.y = 0; });
+stick.on('end', () => { joy.on = false; joy.x = 0; joy.y = 0; joy.far = false; });
 
-$('slash').addEventListener('pointerdown', (e) => { e.preventDefault(); game.slash(); });
-$('slash').addEventListener('click', (e) => { if (e.detail === 0) game.slash(); }); // teclado/leitor de tela
+// botões de ação: aperto vale no pointerdown (rápido), "defender" vale enquanto segura
+let runOn = false;
+let parryTouch = false;
+function press(id, fn) {
+  const b = $(id);
+  b.addEventListener('pointerdown', (e) => { e.preventDefault(); b.classList.add('on'); fn(); });
+  const up = () => b.classList.remove('on');
+  b.addEventListener('pointerup', up); b.addEventListener('pointercancel', up); b.addEventListener('pointerleave', up);
+  b.addEventListener('click', (e) => { if (e.detail === 0) fn(); }); // teclado/leitor de tela
+}
+press('jump', () => { game.input.jump = true; });
+press('dodge', () => { game.input.dodge = true; });
+press('mount', () => { game.input.mount = true; });
+press('parry', () => { game.input.parry = true; parryTouch = true; });
+for (const ev of ['pointerup', 'pointercancel', 'pointerleave']) $('parry').addEventListener(ev, () => { parryTouch = false; });
+$('run').addEventListener('click', () => { runOn = !runOn; $('run').setAttribute('aria-pressed', runOn ? 'true' : 'false'); });
+
+press('slash', () => game.slash());
 $('zin').addEventListener('click', () => game.zoomBy(1.2));
 $('zout').addEventListener('click', () => game.zoomBy(1 / 1.2));
 $('fx').addEventListener('click', () => setFx(!fxOn));
@@ -160,6 +194,7 @@ if (showFps) fpsEl.hidden = false;
 let fpsAcc = 0, fpsN = 0;
 
 // ---------- laço ----------
+const mountEl = $('mount'), mountLbl = mountEl.querySelector('small');
 let last = performance.now();
 function frame(now) {
   const dt = Math.max(0, Math.min(0.25, (now - last) / 1000));
@@ -167,8 +202,13 @@ function frame(now) {
   const [kx, ky] = keyAxes();
   game.input.mx = joy.on ? joy.x : kx;
   game.input.my = joy.on ? joy.y : ky;
-  game.input.run = keys.has('ShiftLeft') || keys.has('ShiftRight');
+  game.input.run = runOn || keys.has('ShiftLeft') || keys.has('ShiftRight') || (joy.on && joy.far);
+  game.input.parryHeld = parryTouch || keys.has('KeyK');
   game.update(dt);
+  // botão de montar só aparece perto do cavalo (ou montado, para descer)
+  const showMount = game.canMount || game.riding;
+  if (mountEl.hidden === showMount) mountEl.hidden = !showMount;
+  if (showMount) { const t = game.riding ? 'descer' : 'montar'; if (mountLbl.textContent !== t) mountLbl.textContent = t; }
 
   pipe.render(game.scene, game.camera, game.frameInfo());
 

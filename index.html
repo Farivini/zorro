@@ -11,8 +11,9 @@
 <canvas id="c"></canvas>
 <div id="ui">
   <div id="top">
-    <div id="info"><b>O mascarado</b> · cena de teste<br><span id="hint">Toque à esquerda para andar, botão laranja para golpear.</span><br><span id="hits"></span></div>
+    <div id="info"><b>O mascarado</b> · cena de teste<br><span id="hint">Arraste à esquerda para andar (até a borda corre), botões à direita.</span><br><span id="hits"></span></div>
     <div id="btns">
+ <button id="run" aria-label="Correr (liga e desliga)" aria-pressed="false">&gt;&gt;</button>
       <button id="fx" aria-label="Ligar ou desligar o brilho" aria-pressed="true">*</button>
       <button id="zout" aria-label="Afastar a câmera">−</button>
       <button id="zin" aria-label="Aproximar a câmera">+</button>
@@ -20,7 +21,13 @@
     </div>
   </div>
   <div id="stick"></div>
-  <button id="slash" aria-label="Golpe de espada">/<small>golpe</small></button>
+  <div id="acts">
+    <button id="slash" class="act" aria-label="Golpe de espada">/<small>golpe</small></button>
+    <button id="jump" class="act" aria-label="Pular">^<small>pular</small></button>
+    <button id="parry" class="act" aria-label="Defender (segure)">=<small>defender</small></button>
+    <button id="dodge" class="act" aria-label="Esquivar">~<small>esquiva</small></button>
+    <button id="mount" class="act" aria-label="Montar ou descer do cavalo" hidden>n<small>montar</small></button>
+  </div>
   <div id="msg">carregando as letras…</div>
   <div id="fps" hidden></div>
 </div>

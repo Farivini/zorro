@@ -8,6 +8,10 @@ import { createLocomotion } from './anim/locomotion.js';
 import { createSlash } from './anim/slash.js';
 import { createAtlas } from './ascii/atlas.js';
 import { buildWorld } from './world.js';
+import { createTraversal } from './traversal.js';
+import { createTraversePose } from './anim/traverse.js';
+import { createHorse } from './horse.js';
+import { createCombat } from './combat/combat.js';
 import { LAYER_ENV, LAYER_OCC } from './ascii/pipeline.js';
 
 // v2: uHDR liga o brilho (bloom) do pós-processamento. Com uHDR = 0 a
@@ -164,6 +168,10 @@ export function createGame(opt) {
   // ---------- luzes quentes ----------
   // cada luz existe duas vezes: uma PointLight para o cenário (layer do cenário)
   // e uma entrada nos uniforms do shader de letras do herói.
+  // direcoes de tela para o mundo (camera olha de +x+z)
+  const screenUp = new V3(-1, 0, -1).normalize();
+  const screenRight = new V3(1, 0, -1).normalize();
+
   const lights = []; // {pos, r, k, flick, seed, pl}
   function addLight(x, y, z, r, k, flick, color) {
     if (lights.length >= NL - 1) return null; // último slot fica para a faísca
@@ -213,6 +221,16 @@ export function createGame(opt) {
   loco.params.hatW = 22;
   loco.params.hatZeta = 0.62;
   const slashA = createSlash(THREE, { onHit: (i) => checkHit(i) });
+
+  // ---------- v5: travessia (pulo, beirada, telhado), poses de travessia, cavalo ----------
+  const trav = createTraversal(THREE, world);
+  const travPose = createTraversePose(THREE);
+  const hs = world.horseSpawn || { x: 5, z: 1, face: 0 };
+  const horse = createHorse(THREE, mat, { x: hs.x, z: hs.z, face: hs.face });
+  scene.add(horse.root);
+
+  // gancho só para testes (harness): módulos novos entram na cena sem editar este arquivo
+  const extras = (opt.extras || []).map((f) => f({ THREE, scene, mat, rig, hero, world, state: null, G, addLight, LAYER_ENV, LAYER_OCC, C }));
 
   // ---------- capa (pano simulado) ----------
   const CW = 9, CH = 12; // pontos
@@ -363,6 +381,35 @@ export function createGame(opt) {
   }
   const GL = atlasInfo.named;
 
+  // ---------- v5: guardas da vila (combate) ----------
+  // o herói começa na praça: só os pontos longe dele viram guardas (eles acordam quando ele chega perto)
+  const START = world.spawn ? { x: world.spawn.x, z: world.spawn.z } : { x: 1.6, z: 3.2 };
+  const enemySpawns = opt.enemies === false ? [] : (world.enemySpawns || []).filter((p) => Math.hypot(p.x - START.x, p.z - START.z) > 6.5);
+  const fightStats = { down: 0, taken: 0, parries: 0 };
+  const combat = createCombat(THREE, {
+    scene, mat, C, createRig, createLocomotion, createSlash,
+    hero: { rig, slash: slashA, getPos: () => ({ x: state.x, z: state.z }), getFace: () => state.face },
+    spawns: enemySpawns, emit, glyphs: GL,
+    screenRight, screenUp, circles: world.circles, bounds: world.bounds, envLayer: LAYER_ENV,
+    params: { aggro: 6.5 },
+    onHeroHit(dmg, from) {
+      fightStats.taken += dmg;
+      state.shake = 0.12; state.pushX = -(from ? from.x : 0); state.pushZ = -(from ? from.z : 0);
+      state.hitStop = Math.max(state.hitStop, 0.06);
+      if (opt.onHeroHit) opt.onHeroHit(fightStats);
+    },
+    onEnemyDown() { fightStats.down++; if (opt.onEnemyDown) opt.onEnemyDown(fightStats); },
+    onClash(x, y, z, s) {
+      state.hitStop = Math.max(state.hitStop, 0.04 + 0.1 * s);
+      state.flash = Math.max(state.flash, 0.6 + 0.8 * s);
+      state.flashPos.set(x, y, z);
+      state.shake = Math.max(state.shake, 0.05 + 0.1 * s);
+      if (s >= 0.9) state.slow = 0.35; // câmera lenta curta no contra-ataque que derruba
+      if (s >= 0.6) fightStats.parries++;
+      if (opt.onClash) opt.onClash(s);
+    },
+  });
+
   function updateParts(dt) {
     for (let i = 0; i < MAXP; i++) {
       const p = parts[i];
@@ -392,8 +439,8 @@ export function createGame(opt) {
   let viewW = 1, viewH = 1;
   const state = {
     zoom: 0.85, zoomGoal: 0.85, intro: 0,
-    x: 1.6, z: 3.2, face: 0.75, speed: 0,
-    shake: 0, pushX: 0, pushZ: 0, hitStop: 0,
+    x: START.x, z: START.z, face: world.spawn ? world.spawn.face : 0.75, speed: 0,
+    shake: 0, pushX: 0, pushZ: 0, hitStop: 0, slow: 0, camY: 0,
     flash: 0, flashPos: new V3(),
   };
 
@@ -438,29 +485,35 @@ export function createGame(opt) {
     }
   }
 
-  // direcoes de tela para o mundo (camera olha de +x+z)
-  const screenUp = new V3(-1, 0, -1).normalize();
-  const screenRight = new V3(1, 0, -1).normalize();
 
   // ---------- entrada ----------
-  const input = { mx: 0, my: 0, run: false, slashQueued: false };
+  // jump/dodge/parry/mount/attack: verdadeiros só no quadro do aperto (o update apaga no fim)
+  const input = { mx: 0, my: 0, run: false, jump: false, dodge: false, parry: false, parryHeld: false, mount: false, attack: false };
 
-  function slash() { slashA.trigger(); }
+  function slash() { input.attack = true; }
 
   function easeOut(x) { x = Math.min(Math.max(x, 0), 1); return 1 - (1 - x) * (1 - x); }
   function easeInOut(x) { x = Math.min(Math.max(x, 0), 1); return x * x * (3 - 2 * x); }
 
-  // ---------- colisao ----------
-  const LIMIT = world.limit;
-  function collide() {
-    state.x = Math.min(LIMIT, Math.max(-LIMIT, state.x));
-    state.z = Math.min(LIMIT, Math.max(-LIMIT, state.z));
-    const circles = world.circles.concat([[DUMMY.x, DUMMY.z, 0.6]]);
-    for (const [cx, cz, r] of circles) {
-      const dx = state.x - cx, dz = state.z - cz;
-      const d = Math.hypot(dx, dz);
-      if (d < r && d > 1e-4) { state.x = cx + dx / d * r; state.z = cz + dz / d * r; }
-    }
+  // ---------- estado do herói (v5) ----------
+  // a travessia dá 'ground' | 'air' | 'hang' | 'climb'; o cavalo acrescenta 'mounting' | 'ride' | 'dismount'
+  let mountState = null, mountT = 0;
+  const mountFrom = new V3(), mountTo = new V3(), seatW = new V3(), hangRoot = new V3(), reinW = new V3();
+  const moving = []; // obstáculos que andam (boneco, cavalo, guardas): reaproveitado todo quadro
+  const dummyCircle = [DUMMY.x, DUMMY.z, 0.6];
+  trav.extraCircles = moving;
+  const horiz = { vx: 0, vz: 0, fx: 0, fz: 1 };
+  const noInput = { mx: 0, my: 0, run: false };
+  const travCtx = { state: 'ground', vy: 0, speed: 0, t: 0, landing: 0, climbK: 0, horseGait: 0, horsePhase: 0, horseBob: 0, ledgeY: undefined, ledgeZ: undefined, slashWeight: 0 };
+  const heroInfo = { x: 0, z: 0, face: 0, state: 'ground', busy: false };
+  const combatIn = { mx: 0, my: 0, attack: false, parry: false, parryHeld: false, dodge: false };
+  let heroState = 'ground';
+  const MOUNT_T = 0.5;
+  function nearHorse() {
+    // só do chão (do telhado ele sobe pulando na sela, não teleportado)
+    if (trav.pos.y > 0.5) return false;
+    const mp = horse.mountPoint();
+    return Math.hypot(state.x - mp.x, state.z - mp.z) < 1.3 || Math.hypot(state.x - horse.root.position.x, state.z - horse.root.position.z) < 1.6;
   }
 
   // ---------- laco ----------
@@ -476,8 +529,9 @@ export function createGame(opt) {
     G.uTime.value = time;
 
     // pausa curta no impacto (hit-stop): a animação quase congela
-    const adt = state.hitStop > 0 ? dt * 0.08 : dt;
+    const adt = (state.hitStop > 0 ? dt * 0.08 : dt) * (state.slow > 0 ? 0.3 : 1);
     state.hitStop = Math.max(0, state.hitStop - dt);
+    state.slow = Math.max(0, state.slow - dt);
 
     // golpe e locomoção
     slashA.update(adt);
@@ -487,16 +541,117 @@ export function createGame(opt) {
       const goal = slashA.trail ? 1.5 : slashA.active ? 0.55 : 0.22;
       bg.value += (goal - bg.value) * (1 - Math.exp(-dt * 18));
     }
-    const v = loco.update(adt, input, { screenRight, screenUp, moveScale: slashA.moveScale, lunge: slashA.lunge });
-    state.x += v.vx * adt;
-    state.z += v.vz * adt;
-    collide();
+    const ts = trav.state;
+    heroState = mountState || ts;
+
+    // combate: só no chão; quem dispara golpe, defesa e esquiva do herói é o combate
+    combatIn.mx = input.mx; combatIn.my = input.my; combatIn.attack = input.attack;
+    combatIn.parry = input.parry; combatIn.parryHeld = input.parryHeld; combatIn.dodge = input.dodge;
+    // em cima de telhado conta como fora do plano da luta: guardas no chão não alcançam e ele não alcança os guardas
+    const elevated = !mountState && trav.pos.y > 0.6;
+    heroInfo.x = state.x; heroInfo.z = state.z; heroInfo.y = mountState ? 0 : trav.pos.y; heroInfo.face = state.face;
+    heroInfo.state = elevated && heroState === 'ground' ? 'roof' : heroState; heroInfo.busy = false;
+    combat.update(adt, combatIn, heroInfo);
+    if (input.attack && (heroState === 'air' || (heroState === 'ground' && elevated))) slashA.trigger(); // golpe no ar/telhado também vale
+    if (combat.heroFace !== null && heroState === 'ground') loco.setFace(combat.heroFace);
+
+    // montar: perto do cavalo no chão, ou caindo em cima da sela (pulo do telhado)
+    horse.saddle.getWorldPosition(seatW);
+    if (!mountState && input.mount && ts === 'ground' && nearHorse()) {
+      mountState = 'mounting'; mountT = 0; mountFrom.copy(trav.pos);
+    } else if (!mountState && ts === 'air' && trav.vel.y < 0 &&
+      Math.hypot(trav.pos.x - seatW.x, trav.pos.z - seatW.z) < 0.85 && Math.abs(trav.pos.y - seatW.y) < 0.55) {
+      mountState = 'ride'; mountT = 0; horse.impulse(-0.7);
+      state.shake = 0.06; state.pushX = 0; state.pushZ = 0;
+    } else if (mountState === 'ride' && (input.mount || input.jump)) {
+      mountState = 'dismount'; mountT = 0;
+    }
+    heroState = mountState || ts;
+
+    // cavalo anda sempre (montado obedece ao joystick; solto fica parado respirando)
+    horse.reinHands = mountState === 'ride' ? reinW : null;
+    horse.update(adt, mountState === 'ride' ? input : noInput, { ridden: mountState === 'ride', screenRight, screenUp, circles: world.circles, bounds: world.bounds });
+    horse.saddle.getWorldPosition(seatW);
+
+    if (mountState) {
+      loco.update(adt, input, { screenRight, screenUp, lock: true });
+      mountT += adt;
+      if (mountState === 'mounting') {
+        const k = easeInOut(mountT / MOUNT_T);
+        hero.position.lerpVectors(mountFrom, seatW, k);
+        hero.position.y += Math.sin(Math.PI * k) * 0.35;
+        if (mountT >= MOUNT_T) { mountState = 'ride'; mountT = 0; horse.impulse(-0.4); }
+      } else if (mountState === 'ride') {
+        hero.position.copy(seatW);
+      } else {
+        // descer pelo lado esquerdo
+        const mp = horse.mountPoint();
+        mountTo.set(mp.x, trav.groundY(mp.x, mp.z, 0.6), mp.z);
+        const k = easeInOut(mountT / MOUNT_T);
+        hero.position.lerpVectors(seatW, mountTo, k);
+        hero.position.y += Math.sin(Math.PI * k) * 0.25;
+        if (mountT >= MOUNT_T) {
+          mountState = null; mountT = 0;
+          trav.setPos(mountTo.x, mountTo.y, mountTo.z);
+          hero.position.copy(trav.pos);
+        }
+      }
+      loco.setFace(horse.face);
+      if (mountState) trav.pos.copy(hero.position).setY(0); // a travessia volta do lugar certo ao descer
+    } else {
+      const lock = ts === 'hang' || ts === 'climb';
+      const v = loco.update(adt, input, { screenRight, screenUp, moveScale: slashA.moveScale, lunge: slashA.lunge, air: ts === 'air', lock });
+      horiz.vx = v.vx + combat.heroMove.vx; horiz.vz = v.vz + combat.heroMove.vz;
+      if (ts === 'air') {
+        // no ar: mantém o impulso do pulo, mas o joystick dá o alvo do controle aéreo (a travessia limita a aceleração)
+        const sx = screenRight.x * input.mx + screenUp.x * input.my, sz = screenRight.z * input.mx + screenUp.z * input.my;
+        const m = Math.hypot(sx, sz);
+        if (m > 0.15) {
+          const sp = Math.max(Math.hypot(trav.vel.x, trav.vel.z), 3) * Math.min(1, m);
+          horiz.vx = sx / m * sp; horiz.vz = sz / m * sp;
+        } else { horiz.vx = trav.vel.x; horiz.vz = trav.vel.z; }
+      }
+      if (lock) {
+        // pendurado: a locomoção está travada, então a intenção vem direto do joystick (subir/soltar)
+        horiz.vx = (screenRight.x * input.mx + screenUp.x * input.my) * 2;
+        horiz.vz = (screenRight.z * input.mx + screenUp.z * input.my) * 2;
+      }
+      horiz.fx = Math.sin(loco.face); horiz.fz = Math.cos(loco.face);
+      // obstáculos que andam
+      moving.length = 0;
+      moving.push(dummyCircle);
+      for (const c of horse.collisionCircles) moving.push(c);
+      for (const c of combat.circles()) moving.push(c);
+      trav.update(adt, input, horiz);
+      if (ts === 'air' && trav.state === 'ground') loco.setVel(trav.vel.x, trav.vel.z);
+      if (trav.face != null) loco.setFace(trav.face);
+      if (trav.state === 'hang') hangRoot.copy(trav.pos);
+      // subindo: o corpo fica no ponto do pendurado e a pose faz a subida; no fim pula para cima
+      hero.position.copy(trav.state === 'climb' ? hangRoot : trav.pos);
+    }
+    heroState = mountState || trav.state;
+    state.x = hero.position.x; state.z = hero.position.z;
     state.face = loco.face;
-    hero.position.set(state.x, 0, state.z);
-    blob.position.set(state.x, 0.02, state.z);
     hero.rotation.y = loco.face;
+    blob.position.set(state.x, (mountState ? 0 : trav.groundY(state.x, state.z, hero.position.y + 0.05)) + 0.02, state.z);
     loco.pose(rig, adt);
     slashA.pose(rig, adt);
+    // poses de travessia por cima
+    travCtx.state = heroState;
+    travCtx.vy = trav.vel.y;
+    travCtx.speed = mountState ? horse.speed : loco.speed;
+    travCtx.t = mountState ? mountT : trav.t;
+    travCtx.climbK = trav.state === 'climb' ? Math.min(1, trav.t / (trav.params.climbTime || 0.6)) : 0;
+    travCtx.horseGait = horse.gait; travCtx.horsePhase = horse.phase; travCtx.horseBob = horse.bob;
+    travCtx.slashWeight = slashA.weight || 0;
+    if ((heroState === 'hang' || heroState === 'climb') && trav.ledge) {
+      const L = trav.ledge;
+      travCtx.ledgeY = L.y - hero.position.y;
+      travCtx.ledgeZ = -((L.x - hero.position.x) * L.nx + (L.z - hero.position.z) * L.nz);
+    } else { travCtx.ledgeY = undefined; travCtx.ledgeZ = undefined; }
+    travPose.pose(rig, adt, travCtx);
+    if (mountState === 'ride') rig.wristL.getWorldPosition(reinW);
+    for (const e of extras) if (e && e.update) e.update(adt, input, { x: state.x, z: state.z, face: state.face, time });
     hero.updateMatrixWorld(true);
 
     // rastro: cópias da lâmina ao longo do arco, só na fase rápida do corte
@@ -553,13 +708,23 @@ export function createGame(opt) {
     if (started) state.intro = Math.min(1, state.intro + dt / 3.2);
     const ie = easeInOut(state.intro);
     const introZoom = 3.4 + (1 - 3.4) * ie;
-    state.zoom += ((state.intro < 1 ? introZoom * state.zoomGoal : state.zoomGoal) - state.zoom) * Math.min(1, dt * (state.intro < 1 ? 30 : 5));
+    // montado, a câmera abre um pouco com a andadura
+    const zg = state.zoomGoal * (mountState === 'ride' ? 1 - 0.2 * Math.min(1, horse.gait / 3) : 1);
+    state.zoom += ((state.intro < 1 ? introZoom * zg : zg) - state.zoom) * Math.min(1, dt * (state.intro < 1 ? 30 : 5));
     const closeK = Math.min(1, Math.max(0, (state.zoom - 1.3) / 1.4));
-    const ty = 0.9 + 0.25 * closeK;
+    // altura da câmera acompanha o telhado (no ar segura, para o arco do pulo não balançar)
+    let supY = state.camY;
+    if (mountState) supY = 0.3;
+    else if (trav.state === 'ground') supY = trav.pos.y;
+    else if ((trav.state === 'hang' || trav.state === 'climb') && trav.ledge) supY = trav.ledge.y - 1.2;
+    state.camY += (supY - state.camY) * Math.min(1, dt * 3);
+    const ty = 0.9 + 0.25 * closeK + state.camY;
     const lead = 1.4 * ie * (1 - closeK);
     if (deadzone && state.intro >= 1) {
       // zona morta: a câmera só anda quando o herói sai de um retângulo central
-      const gx = state.x + screenUp.x * lead - camTarget.x, gz = state.z + screenUp.z * lead - camTarget.z;
+      // a galope a câmera olha à frente do cavalo (senão ele sai do quadro)
+      const hl = mountState === 'ride' ? 0.3 : 0;
+      const gx = state.x + screenUp.x * lead + horse.vx * hl - camTarget.x, gz = state.z + screenUp.z * lead + horse.vz * hl - camTarget.z;
       const cr = gx * screenRight.x + gz * screenRight.z, cu = gx * screenUp.x + gz * screenUp.z;
       const zk = 0.85 / Math.max(0.85, state.zoom); // no close a zona encolhe junto com a vista
       const zr = deadzone[0] * zk, zu = deadzone[1] * zk;
@@ -576,6 +741,8 @@ export function createGame(opt) {
     state.shake *= Math.exp(-dt * 14);
     applyCamera();
     G.uHero.value.set(state.x, 0, state.z);
+    // bordas de entrada valem um quadro só
+    input.jump = false; input.dodge = false; input.parry = false; input.mount = false; input.attack = false;
     G.uFocus.value.set(camTarget.x, 0, camTarget.z);
     const fz = Math.max(state.zoom, 0.6);
     G.uFade.value.set(13 / Math.sqrt(fz) + 2, 24 / Math.sqrt(fz) + 3);
@@ -636,12 +803,14 @@ export function createGame(opt) {
 
   function start() {
     loco.setFace(state.face);
-    hero.position.set(state.x, 0, state.z);
+    trav.setPos(state.x, null, state.z);
+    hero.position.copy(trav.pos);
     blob.position.set(state.x, 0.02, state.z);
     hero.rotation.y = state.face;
     loco.pose(rig, 1 / 60);
     hero.updateMatrixWorld(true);
     camTarget.set(state.x, 1.55, state.z);
+    state.camY = trav.pos.y;
     initCape();
     // assenta a capa
     for (let i = 0; i < 60; i++) stepCape(1 / 60, new V3());
@@ -662,6 +831,10 @@ export function createGame(opt) {
     zoomBy(f) { state.zoomGoal = Math.min(2.6, Math.max(0.55, state.zoomGoal * f)); },
     snapshot() { return { x: state.x, z: state.z, face: state.face, zoomGoal: state.zoomGoal, skipIntro: true }; },
     get hits() { return dummyState.hits; },
-    _debug: { hero, dummy, rig, loco, slash: slashA },
+    get heroState() { return heroState; },
+    get canMount() { return !mountState && trav.state === 'ground' && nearHorse(); },
+    get riding() { return mountState === 'ride'; },
+    get fight() { return { ...fightStats, alive: combat.alive, engaged: combat.engaged, counterOpen: combat.counterOpen }; },
+    _debug: { hero, dummy, rig, loco, slash: slashA, trav, horse, combat, travPose },
   };
 }

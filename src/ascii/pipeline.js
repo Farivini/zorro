@@ -43,6 +43,7 @@ const ASCII_FRAG = `
   uniform vec3 uBg; uniform float uGlow; uniform float uEdge; uniform float uGain; uniform float uFill;
   uniform float uVignette;
   uniform float uSat; uniform float uSatHi; uniform vec3 uDens; // v6: cor apagada do mundo e densidade pela luz
+  uniform vec2 uWater; // v7: letras de água (onda, igual)
   uniform float uAlign; uniform vec2 uId0; uniform vec2 uLowN; uniform vec2 uX0;
   float hash(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
   // prende a amostra dentro da área desenhada (fora dela a textura tem sobra preta, que virava uma coluna de | na borda)
@@ -68,12 +69,15 @@ const ASCII_FRAG = `
     float h = hash(id - uShift);
     float slot = cls * uV + floor(h * uV);
     float e = length(vec2(lx, ly));
-    bool edge = e > uEdge && cls > 1.0;
+    // v7: poça marca a textura com alfa 0,5: vira letras de onda, mais cheia e com a cor do reflexo
+    float wet = 1.0 - smoothstep(0.6, 0.9, texture2D(uLow, clamp(uv, uLowTexel, 1.0 - uLowTexel) * uLowScale).a);
+    bool edge = e > uEdge && cls > 1.0 && wet < 0.5;
     // v6: a luz decide a densidade. No escuro sobram poucas letras (espalhadas, sempre as mesmas
     // no mundo, então não piscam ao andar); na luz a grade fica cheia. Bordas resistem mais.
-    float keep = mix(uDens.x, 1.0, smoothstep(uDens.y, uDens.z, b)) + (edge ? 0.35 : 0.0);
+    float keep = mix(uDens.x, 1.0, smoothstep(uDens.y, uDens.z, b)) + (edge ? 0.35 : 0.0) + wet * 0.3;
     bool show = hash(id - uShift + vec2(31.7, 11.3)) < keep;
-    if (edge) {
+    if (wet > 0.5 && cls > 0.0) slot = hash(id - uShift + 3.3) > 0.72 ? uWater.y : uWater.x;
+    else if (edge) {
       float a = atan(ly, lx); // direção do gradiente; a letra segue a borda (perpendicular)
       float k = mod(floor((a + 3.14159265) / 0.7853982 + 0.5), 4.0);
       slot = k < 0.5 ? uEdgeSlots.x : k < 1.5 ? uEdgeSlots.z : k < 2.5 ? uEdgeSlots.y : uEdgeSlots.w;
@@ -85,7 +89,7 @@ const ASCII_FRAG = `
     float mx = max(max(col.r, col.g), max(col.b, 1e-4));
     vec3 gc = (col / mx) * mix(0.32, 1.25, b);
     // mundo apagado: tira a cor (o que é muito claro, como lampião e janela, guarda um pouco do calor)
-    float sat = mix(uSat, uSatHi, smoothstep(0.65, 1.0, b));
+    float sat = mix(mix(uSat, uSatHi, smoothstep(0.65, 1.0, b)), 0.95, wet);
     gc = mix(vec3(lum(gc)), gc, sat);
     vec3 fill = uBg + mix(vec3(lum(col)), col, sat) * uFill;
     vec3 o = mix(fill, gc, m);
@@ -133,6 +137,7 @@ export function createAsciiPipeline(THREE, renderer, atlas, opts = {}) {
       uEdgeSlots: { value: new THREE.Vector4(atlas.named.bar, atlas.named.dash, atlas.named.slash, atlas.named.back) },
       uBg: { value: new THREE.Vector3() }, uGlow: { value: P.glow }, uEdge: { value: P.edge }, uGain: { value: P.gain },
       uFill: { value: P.fill }, uVignette: { value: P.vignette },
+      uWater: { value: new THREE.Vector2(atlas.named.tilde, atlas.named.eq) },
       uSat: { value: P.sat }, uSatHi: { value: P.satHi }, uDens: { value: new THREE.Vector3(P.densMin, P.dens0, P.dens1) },
       uAlign: { value: P.align ? 1 : 0 }, uId0: { value: new THREE.Vector2() }, uLowN: { value: new THREE.Vector2(1, 1) }, uX0: { value: new THREE.Vector2() },
     },
@@ -202,6 +207,10 @@ export function createAsciiPipeline(THREE, renderer, atlas, opts = {}) {
     u.uLowTexel.value.set(0.6 / lw, 0.6 / lh);
     u.uHaloScale.value.set(hw / maxHalo[0], hh / maxHalo[1]);
     u.uBg.value.set(frame.bg.r, frame.bg.g, frame.bg.b);
+    // v7: no relâmpago a grade enche de letras e tudo clareia por um instante
+    const fl = frame.flash || 0;
+    u.uDens.value.x = P.densMin + (1 - P.densMin) * fl;
+    u.uGain.value = P.gain * (1 + 0.35 * fl);
 
     const prevAuto = renderer.autoClear;
     const prevBg = scene.background;

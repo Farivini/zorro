@@ -24,7 +24,7 @@ export function createLocomotion(THREE, opts) {
       fullStick: 1.1, // joystick todo (ou teclado) anda um pouco acima de walkSpeed ("quase correr")
       deadZone: 0.12, // zona morta do joystick
       slowStick: 0.22, // fração da velocidade logo depois da zona morta (andar devagar)
-      accelW: 15, // rigidez da mola de velocidade ao acelerar andando (~0.25 s até o alvo)
+      accelW: 12, // rigidez da mola de velocidade ao acelerar andando (~0.3 s até o alvo; v4: 15→12, arranque mais calmo)
       accelRunW: 11, // ao acelerar para correr (mais pesado, ~0.35 s)
       brakeW: 18, // ao frear (um pouco mais rápido)
       turnMax: 10, // rad/s máx. andando/parado
@@ -34,43 +34,67 @@ export function createLocomotion(THREE, opts) {
       turnSlow: 0.65, // em giro de 180° a velocidade alvo cai até (1 - turnSlow)
       spinSlide: 0.7, // giro rápido: fração do giro que o pé de apoio acompanha (pivô); 0 = sempre preso
       // passada
-      strideBase: 0.58, // comprimento do CICLO (2 passos) = strideBase + strideK * velocidade (+ strideRun correndo)
+      strideBase: 0.7, // v4: 0.58→0.70, passo mais longo e calmo
+      // comprimento do CICLO (2 passos) = strideBase + strideK * velocidade (+ strideRun correndo)
       strideK: 0.27,
       strideRun: 0.2,
       dutyWalk: 0.54, // fração do ciclo com o pé no chão andando
       dutyRun: 0.36, // correndo (tem fase de voo)
       maxSwing: 0.32, // s: um passo nunca demora mais que isso no ar
-      liftWalk: 0.085, // altura do pé no balanço
+      liftWalk: 0.06, // altura do pé no balanço (v4: 0.085→0.06, pé rente ao chão)
       liftRun: 0.17,
-      footWidth: 0.115, // meia distância lateral dos pés andando
+      footWidth: 0.09, // meia distância lateral dos pés andando (v4: 0.115→0.09, quase numa linha)
       footWidthRun: 0.075,
-      idleWidth: 0.15, // parado
-      toeOut: 0.18, // rad, pés abertos parado
+      idleWidth: 0.15, // (legado; o parado usa idleXR/idleXL)
+      toeOut: 0.18, // rad, abertura dos pés andando
+      // parado (v4): pé direito à frente, pé esquerdo atrás virado para fora, peso atrás
+      idleXR: -0.12,
+      idleXL: 0.14,
+      idleZR: 0.1, // pé direito ~0.15 m à frente do esquerdo
+      idleZL: -0.05,
+      idleYawR: -0.08,
+      idleYawL: 0.5, // rad, pé de trás virado para fora
+      idleBackZ: -0.025, // quadril recua (peso no pé de trás)
+      idleBackX: 0.022, // e vai um pouco para cima do pé esquerdo
       ankleH: 0.05, // altura do tornozelo com o pé plano
       reach: 0.995, // fração da perna esticada permitida (limita a altura do quadril)
       // corpo
-      crouchWalk: 0.02, // quanto o quadril abaixa andando
+      crouchWalk: 0.01, // v4: 0.02→0.01
+      // quanto o quadril abaixa andando
       crouchRun: 0.05,
       runBob: 0.045, // compressão no apoio correndo
-      swayWalk: 0.032, // balanço lateral do quadril
-      twistK: 0.16, // giro do quadril por diferença de pés
-      leanSpeed: 0.03, // rad por m/s de inclinação para frente
-      leanRun: 0.12, // extra correndo
+      swayWalk: 0.02, // balanço lateral do quadril (v4: 0.032→0.02)
+      twistK: 0.22, // giro do quadril por diferença de pés (v4: 0.16→0.22)
+      leanSpeed: 0.015, // rad por m/s de inclinação para frente (v4: 0.03→0.015, tronco ereto)
+      leanRun: 0.08, // extra correndo (v4: 0.12→0.08)
+      chestOpen: -0.06, // peito aberto: inclinação fixa do chest para trás (pescoço compensa)
+      chinUp: -0.04, // queixo levemente erguido
       leanAccel: 0.014, // rad por m/s² (acelerando)
       leanBrake: 0.008, // rad por m/s² (freando, para trás)
       inertiaK: 0.6, // empurrão do tronco de cima pela desaceleração (assentamento com overshoot)
       curveLean: 0.045, // rad por (m/s * rad/s) para dentro da curva
       armWalk: 0.4, // balanço do braço esquerdo por metro de diferença entre pés
       armRun: 0.75,
-      swordArm: 0.14, // balanço do braço da espada
-      bladeWalk: -0.95, // inclinação total da lâmina (neg = ponta para frente); a lâmina é longa (1.08 m), a ponta precisa ficar acima do chão
-      bladeRun: -0.7, // correndo
+      swordArm: 0.08, // balanço do braço da espada (v4: 0.14→0.08)
+      bladeWalk: -0.62, // v4: −0.95→−0.62 (com −0.55 a ponta descia a 5 cm do chão no passo; −0.62 fica ≥ 10 cm)
+      // inclinação total da lâmina (neg = ponta para frente); a lâmina é longa (1.08 m), a ponta precisa ficar acima do chão
+      bladeRun: -0.6, // correndo
       hatW: 13, // mola do chapéu
       hatZeta: 0.28,
       hatAccel: 1.1, // quanto a aceleração para frente/trás joga o chapéu
       hatLat: 1.4, // quanto a curva/balanço lateral joga o chapéu
       hatTwist: 0.06, // atraso do chapéu no giro
       breathPeriod: 3.6,
+      // mão esquerda atrás das costas (v4): Euler do ombro [x, y, z], cotovelo x, pulso [x, z]
+      // (ângulos achados por busca numérica: mão no meio da lombar, cotovelo para fora e para trás)
+      backArm: [0.38, -1.75, 0.05, -1.3, 0.1, 0.35],
+      backHand: 1, // 0 desliga
+      // pontas soltas (faixa, máscara): pêndulo com mola
+      swingAccel: 0.6, // quanto a aceleração do pivô empurra a ponta
+      swingDrag: 1.1, // arrasto do ar (m/s² por m/s): pontas vão para trás com a velocidade
+      swingZeta: 0.4, // amortecimento (baixo = balança mais)
+      backHandOff0: 2.15, // m/s: começa a soltar a mão (acima do andar com o joystick todo)
+      backHandOff1: 3.1, // m/s: braço já balança normal
     },
     opts || {}
   );
@@ -121,8 +145,8 @@ export function createLocomotion(THREE, opts) {
     const f = {
       side,
       off,
-      x: side * P.idleWidth,
-      z: side < 0 ? 0.05 : -0.03,
+      x: side < 0 ? P.idleXR : P.idleXL,
+      z: side < 0 ? P.idleZR : P.idleZL,
       yaw: 0,
       pitch: 0,
       lift: 0,
@@ -139,12 +163,15 @@ export function createLocomotion(THREE, opts) {
     f.yaw = idleYaw(f);
     return f;
   }
-  // pé direito abre para -x (yaw negativo), esquerdo para +x
+  // base parada (v4): pé direito à frente quase reto, pé esquerdo atrás aberto para fora (+x)
   function idleYaw(f) {
-    return f.side * P.toeOut;
+    return f.side < 0 ? P.idleYawR : P.idleYawL;
   }
   function idleZ(f) {
-    return f.side < 0 ? 0.05 : -0.03;
+    return f.side < 0 ? P.idleZR : P.idleZL;
+  }
+  function idleX(f) {
+    return f.side < 0 ? P.idleXR : P.idleXL;
   }
   const feet = [mkFoot(-1, 0), mkFoot(1, 0.5)];
   const [footR, footL] = feet;
@@ -171,7 +198,7 @@ export function createLocomotion(THREE, opts) {
     const xG = f.side * lerp(P.footWidth, P.footWidthRun, rW);
     const yawG = f.side * P.toeOut * 0.35 * (1 - rW) + clamp(omega * 0.04, -0.3, 0.3);
     const k = f.kind === 1 ? 0 : sstep(0.0, 0.9, v) * mW;
-    out.x = lerp(f.side * P.idleWidth, xG, k);
+    out.x = lerp(idleX(f), xG, k);
     out.z = lerp(idleZ(f), zG, k);
     out.yaw = lerp(idleYaw(f), yawG, k);
     return out;
@@ -193,7 +220,7 @@ export function createLocomotion(THREE, opts) {
     if (tight) {
       return Math.max(
         Math.abs(f.z - idleZ(f)) / 0.15,
-        Math.abs(f.x - f.side * P.idleWidth) / 0.09,
+        Math.abs(f.x - idleX(f)) / 0.09,
         Math.abs(wrapA(f.yaw - idleYaw(f))) / 0.38
       );
     }
@@ -407,7 +434,8 @@ export function createLocomotion(THREE, opts) {
     sElL = S(-0.15),
     sShR = S(-0.28),
     sElR = S(-0.5),
-    sWrR = S(0);
+    sWrR = S(0),
+    sBk = S(1); // peso da mão atrás das costas
   let glanceT = 0,
     glanceYaw = 0,
     glancePitch = 0,
@@ -480,7 +508,7 @@ export function createLocomotion(THREE, opts) {
     const inertF = -P.inertiaK * (clamp(aFwd, -25, 0) + 0.2 * clamp(aFwd, 0, 25)); // freando empurra mais que acelerando
     // balanço lateral: quadril vai para o pé de apoio
     const phR = frac(phase); // fase do pé direito
-    const swayT = -P.swayWalk * (1 - 0.6 * r) * m * Math.cos(TAU * (phR - beta / 2)) + shift * idle;
+    const swayT = -P.swayWalk * (1 - 0.6 * r) * m * Math.cos(TAU * (phR - beta / 2)) + (shift + P.idleBackX) * idle;
     // corrida: comprime no meio do apoio
     let comp = 0;
     for (const f of feet) {
@@ -505,7 +533,7 @@ export function createLocomotion(THREE, opts) {
       spr(sSide, sideT, 9, 0.7, h);
       spr(sPy, pyT, 18, 0.8, h);
       spr(sPx, swayT, 9, 0.85, h);
-      spr(sPz, 0.025 * r, 8, 0.45, h, -0.03 * clamp(aFwd, -25, 25));
+      spr(sPz, 0.025 * r + P.idleBackZ * idle, 8, 0.45, h, -0.03 * clamp(aFwd, -25, 25));
       spr(sTwist, twistT, 14, 0.8, h);
       spr(sLook, lookT, 7, 0.85, h);
       spr(sLookP, lookPT, 6, 0.9, h);
@@ -548,14 +576,15 @@ export function createLocomotion(THREE, opts) {
     const spineY = -pelvisY * 0.55 + clamp(omega * 0.025, -0.15, 0.15);
     const chestY = -pelvisY * 0.75 + clamp(omega * 0.02, -0.12, 0.12) + sLook.x * 0.12;
     rig.spine.rotation.set(lean * 0.4 + inert * 0.55 + 0.01 * breath * idle, spineY, side * 0.3 - roll * 0.6 - sPx.x * 0.6 * idle);
-    rig.chest.rotation.set(lean * 0.3 + inert * 0.45 - 0.022 * breath * (0.4 + 0.6 * idle), chestY, side * 0.2 - roll * 0.4);
+    // peito aberto (chestOpen fixo); a respiração é pequena (≤ 1 cm no ombro)
+    rig.chest.rotation.set(P.chestOpen + lean * 0.3 + inert * 0.45 - 0.018 * breath * (0.4 + 0.6 * idle), chestY, side * 0.2 - roll * 0.4);
 
     // cabeça estabilizada (compensa parte do tronco) e olhando para onde vai
     const totP = pelvisX + rig.spine.rotation.x + rig.chest.rotation.x;
     const totR = pelvisZ + rig.spine.rotation.z + rig.chest.rotation.z;
     const totY = pelvisY + spineY + chestY;
     rig.neck.rotation.set(-0.45 * totP + sLookP.x * 0.4, -0.5 * totY + sLook.x * 0.4, -0.45 * totR);
-    rig.head.rotation.set(-0.35 * totP + sLookP.x * 0.6 - 0.02 * m, -0.4 * totY + sLook.x * 0.5, -0.4 * totR);
+    rig.head.rotation.set(-0.35 * totP + sLookP.x * 0.6 - 0.02 * m + P.chinUp, -0.4 * totY + sLook.x * 0.5, -0.4 * totR);
 
     // ---------------- chapéu (mola secundária) ----------------
     const latA = v * omega + sPx.a; // aceleração lateral (curva + balanço)
@@ -580,9 +609,20 @@ export function createLocomotion(THREE, opts) {
       spr(sShR, shRT, 10, 0.6, h);
       spr(sElR, elRT, 12, 0.6, h);
     }
-    rig.shoulderL.rotation.set(sShL.x, 0, 0.09 + 0.06 * r + 0.015 * breath * idle);
-    rig.elbowL.rotation.set(Math.min(sElL.x, -0.02), 0, 0);
-    rig.wristL.rotation.set(-0.1, 0, 0.05);
+    // braço livre (v4): parado e andando a mão esquerda fica atrás das costas; ao correr ela solta
+    // aos poucos para o balanço normal. Mistura por slerp (sem salto), peso com mola criticamente amortecida.
+    const bT = (1 - sstep(P.backHandOff0, P.backHandOff1, v)) * P.backHand;
+    for (let i = 0; i < n; i++) spr(sBk, bT, 5, 1.0, h);
+    const bw = clamp(sBk.x, 0, 1);
+    eTmp.set(sShL.x, 0, 0.09 + 0.06 * r + 0.015 * breath * idle, 'XYZ');
+    qB.setFromEuler(eTmp);
+    const bk = P.backArm;
+    // atrás das costas o braço ainda acompanha um pouquinho o passo
+    eTmp.set(bk[0] + hang * 0.4 + 0.12 * clamp(-kA * dzFeet, -0.5, 0.5), bk[1], bk[2] + 0.01 * breath * idle, 'XYZ');
+    qC.setFromEuler(eTmp);
+    rig.shoulderL.quaternion.copy(qB).slerp(qC, bw);
+    rig.elbowL.rotation.set(lerp(Math.min(sElL.x, -0.02), bk[3], bw), 0, 0);
+    rig.wristL.rotation.set(lerp(-0.1, bk[4], bw), 0, lerp(0.05, bk[5], bw));
     rig.shoulderR.rotation.set(sShR.x, 0, -0.17 - 0.05 * r - 0.015 * breath * idle);
     rig.elbowR.rotation.set(Math.min(sElR.x, -0.02), 0, 0);
     // pulso mantém a lâmina numa inclinação alvo, com inércia (espada balança como pêndulo)
@@ -597,7 +637,78 @@ export function createLocomotion(THREE, opts) {
     qA.copy(rig.pelvis.quaternion);
     solveLeg(rig.hipR, rig.kneeR, rig.ankleR, footR);
     solveLeg(rig.hipL, rig.kneeL, rig.ankleL, footL);
+
+    // ---------------- peças soltas com mola (pontas da faixa e da máscara) ----------------
+    if (rig.sashPivot) swing(rig.sashPivot, swSash, dt);
+    if (rig.maskPivot) swing(rig.maskPivot, swMask, dt);
   };
+
+  // Pêndulo de uma peça pendurada num pivô (tira que cai para -y local).
+  // Equilíbrio = direção da "gravidade efetiva" (g − aceleração do pivô no mundo) vista no espaço do pai;
+  // os ângulos seguem esse alvo por mola pouco amortecida => a peça atrasa e balança no passo,
+  // na arrancada, na freada e no giro. Independente de FPS (subpassos ≤ 1/120 s).
+  const mkSwing = () => ({ init: false, p: new THREE.Vector3(), v: new THREE.Vector3(), a: new THREE.Vector3(), sx: S(0), sz: S(0) });
+  const swSash = mkSwing(),
+    swMask = mkSwing();
+  const vP = new THREE.Vector3(),
+    vV = new THREE.Vector3(),
+    vG = new THREE.Vector3(),
+    qP = new THREE.Quaternion();
+  function swing(piv, st, dt) {
+    const u = piv.userData || {};
+    const len = u.len || 0.3;
+    const par = piv.parent;
+    par.updateWorldMatrix(true, false);
+    vP.copy(piv.position).applyMatrix4(par.matrixWorld);
+    qP.setFromRotationMatrix(par.matrixWorld).invert();
+    if (!st.init || vP.distanceToSquared(st.p) > 0.36) {
+      // primeiro quadro ou teleporte (restore): começa em repouso
+      st.init = true;
+      st.p.copy(vP);
+      st.v.set(0, 0, 0);
+      st.a.set(0, 0, 0);
+    }
+    // velocidade e aceleração do pivô no mundo, filtradas (o filtro também segura o tranco do hit-stop)
+    const kf = 1 - Math.exp(-30 * dt);
+    vV.copy(vP).sub(st.p).divideScalar(dt);
+    st.p.copy(vP);
+    vG.copy(vV).sub(st.v).divideScalar(dt); // aceleração bruta
+    st.v.lerp(vV, kf);
+    if (vG.lengthSq() > 900) vG.setLength(30);
+    st.a.lerp(vG, kf * 0.5);
+    // gravidade efetiva no espaço do pai: g − ganho·aceleração − arrasto·velocidade (o vento do movimento
+    // deixa as pontas um pouco para trás ao andar e mais ao correr)
+    const ga = P.swingAccel,
+      gd = P.swingDrag;
+    vG.set(-ga * st.a.x - gd * st.v.x, -9.8 - ga * st.a.y, -ga * st.a.z - gd * st.v.z).applyQuaternion(qP).normalize();
+    // d = (sin z, −cos z cos x, −cos z sin x)  (Euler XYZ aplicado em (0,−1,0))
+    const x0 = u.minX == null ? -1.2 : u.minX,
+      x1 = u.maxX == null ? 1.2 : u.maxX,
+      z0 = u.minZ == null ? -1.2 : u.minZ,
+      z1 = u.maxZ == null ? 1.2 : u.maxZ;
+    const tx = clamp(Math.atan2(-vG.z, -vG.y) + (u.restX || 0), x0, x1);
+    const tz = clamp(Math.asin(clamp(vG.x, -1, 1)) + (u.restZ || 0), z0, z1);
+    const w = Math.sqrt(9.8 / len) * 1.15;
+    const n = Math.max(1, Math.ceil(dt / (1 / 120)));
+    const h = dt / n;
+    for (let i = 0; i < n; i++) {
+      spr(st.sx, tx, w, P.swingZeta, h);
+      spr(st.sz, tz, w, P.swingZeta, h);
+      // batente: a peça encosta no corpo (perna, nuca) e para, sem atravessar
+      stop(st.sx, x0, x1);
+      stop(st.sz, z0, z1);
+    }
+    piv.rotation.set(st.sx.x, 0, st.sz.x);
+  }
+  function stop(s, a, b) {
+    if (s.x < a) {
+      s.x = a;
+      if (s.v < 0) s.v *= -0.2;
+    } else if (s.x > b) {
+      s.x = b;
+      if (s.v > 0) s.v *= -0.2;
+    }
+  }
 
   function solveLeg(hip, knee, ankle, f) {
     vT.set(f.x, f.y, f.z).applyMatrix4(mInv); // alvo no espaço da pelvis

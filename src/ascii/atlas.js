@@ -1,4 +1,5 @@
 // Atlas de letras: uma fileira de células quadradas desenhadas num canvas 2D.
+// Sem Z/z de propósito: o herói é original e não usa essa marca.
 // Classes de densidade (do vazio ao cheio), cada uma com VARIANTS letras de
 // peso parecido, mais letras com nome (faíscas, bordas).
 
@@ -8,8 +9,8 @@ export const CLASSES = [
   [':', '-', "'", ':'],
   ['~', ';', '-', '='],
   ['+', '<', '>', '='],
-  ['*', 'x', 's', 'z'],
-  ['#', 'S', 'Z', '%'],
+  ['*', 'x', 's', 'k'],
+  ['#', 'S', '&', '%'],
   ['@', 'N', 'H', '#'],
 ];
 export const VARIANTS = 4;

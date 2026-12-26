@@ -20,7 +20,9 @@ export function createSlash(THREE, opts = {}) {
 
   // ---------------- parâmetros ajustáveis ----------------
   const P = {
-    rise: 28, //             velocidade com que o weight sobe (1/s, exponencial: ~95% em 0.1 s)
+    rise: 40, //             frequência (rad/s) da mola criticamente amortecida do weight (~95% em 0.12 s).
+    //                       v4: era exponencial de 1ª ordem; a mola mantém a VELOCIDADE do weight contínua
+    //                       (encadear na recuperação não dá tranco quando a pose do andar está longe da do golpe)
     fallTail: 0.12, //       quanto o weight continua caindo depois do fim da recuperação (s)
     comboReset: 0.35, //     apertar até X s depois do fim do golpe continua o combo; depois volta ao golpe 1
     moveScaleMin: 0.3, //    multiplicador de andar no auge do golpe
@@ -58,9 +60,14 @@ export function createSlash(THREE, opts = {}) {
   setDelays();
   const maxDelay = () => Math.max(P.delay.torso, P.delay.shoulder, P.delay.elbow, P.delay.wrist, P.delay.armL);
 
+  // Base das pernas (espaço do root): igual ao parado da locomoção v4 (idleXR/XL, idleZR/ZL, idleYawR/L).
+  const BASE = { xR: -0.12, zR: 0.1, xL: 0.14, zL: -0.05, yawR: -0.08, yawL: 0.5 };
+  opts.base && Object.assign(BASE, opts.base);
+
   // Poses (ângulos do braço direito achados por IK offline: pulso e ponta da espada em alvos no espaço do root).
+  // GUARD: peito aberto como no andar v4 (chest −0.06), pelvis um pouco atrás (peso no pé de trás).
   const GUARD = mk({
-    p: [0, 0, 0], s: [0.04, 0, 0], c: [0, 0, 0],
+    p: [0, 0, 0], dz: -0.02, s: [0.04, 0, 0], c: [-0.06, 0, 0],
     shR: [-0.27, 0.07, -0.07], elR: [-0.61, 0], wrR: [-0.53, 0.13],
     shL: [0.05, 0, 0.14], elL: -0.35,
   });
@@ -224,7 +231,7 @@ export function createSlash(THREE, opts = {}) {
 
   // ---------------- estado ----------------
   let idx = 0, t = 0, tau = 0, tAe = 0.1, queued = 0, hitDone = false, needCap = false;
-  let lastIdx = -1, sinceEnd = 1e9, wRec = 1, haveOut = false;
+  let lastIdx = -1, sinceEnd = 1e9, wRec = 1, haveOut = false, wVel = 0;
 
   const S = {
     weight: 0, moveScale: 1, lunge: 0, trail: false, active: false,
@@ -261,7 +268,7 @@ export function createSlash(THREE, opts = {}) {
     if (!(dt > 0)) dt = 0;
     if (!S.active) {
       sinceEnd += dt;
-      S.weight = 0; S.moveScale = 1; S.lunge = 0; S.trail = false; S.phase = 'idle';
+      S.weight = 0; S.moveScale = 1; S.lunge = 0; S.trail = false; S.phase = 'idle'; wVel = 0;
       return;
     }
     t += dt;
@@ -277,11 +284,18 @@ export function createSlash(THREE, opts = {}) {
     }
     const T = st.T;
     if (tau < T[4]) {
-      S.weight += (1 - S.weight) * (1 - Math.exp(-P.rise * dt));
+      // sobe por mola criticamente amortecida (subpassos ≤ 1/120 s: igual a 30, 60 ou 120 fps)
+      const n = Math.max(1, Math.ceil(dt / (1 / 120))), h = dt / n, k = P.rise;
+      for (let i = 0; i < n; i++) {
+        wVel += (k * k * (1 - S.weight) - 2 * k * wVel) * h;
+        S.weight = Math.min(1, S.weight + wVel * h);
+      }
       wRec = S.weight;
     } else {
       const u = clamp01((tau - T[4]) / (T[5] - T[4] + P.fallTail));
+      const w0 = S.weight;
       S.weight = wRec * (1 - smoother(u));
+      wVel = dt > 0 ? (S.weight - w0) / dt : 0;
       if (u >= 1) {
         S.active = false; S.weight = 0; lastIdx = idx; sinceEnd = tau - st.end; queued = 0;
       }
@@ -343,17 +357,19 @@ export function createSlash(THREE, opts = {}) {
     mPel.compose(pelPos, ePel, one);
     mInv.copy(mPel).invert();
     const s = ch[5];
-    footR.set(-0.14 - 0.03 * s, 0.05, 0.03 + ch[23]);
-    footL.set(0.14 + 0.04 * s, 0.05, -0.04 - 0.16 * s);
+    // base = a do parado da locomoção (v4: pé direito 0.15 m à frente, esquerdo atrás e aberto),
+    // então começar o golpe parado não faz os pés escorregarem; a base abre com o stance.
+    footR.set(BASE.xR - 0.03 * s, 0.05, BASE.zR - 0.04 * s + ch[23]);
+    footL.set(BASE.xL + 0.03 * s, 0.05, BASE.zL - 0.13 * s);
     legIK(-1, footR, legR);
     legIK(1, footL, legL);
     const pelPitch = ch[0];
     E[9][0] = legR[0]; E[9][1] = 0; E[9][2] = legR[1];
     E[10][0] = legR[2]; E[10][1] = 0; E[10][2] = 0;
-    E[11][0] = -(pelPitch + legR[0] + legR[2]); E[11][1] = 0; E[11][2] = -legR[1];
+    E[11][0] = -(pelPitch + legR[0] + legR[2]); E[11][1] = BASE.yawR; E[11][2] = -legR[1];
     E[12][0] = legL[0]; E[12][1] = 0; E[12][2] = legL[1];
     E[13][0] = legL[2]; E[13][1] = 0; E[13][2] = 0;
-    E[14][0] = -(pelPitch + legL[0] + legL[2]); E[14][1] = 0; E[14][2] = -legL[1];
+    E[14][0] = -(pelPitch + legL[0] + legL[2]); E[14][1] = BASE.yawL * (1 - 0.4 * s); E[14][2] = -legL[1];
 
     // mistura: captura -> golpe (ao longo da antecipação), depois locomoção -> golpe por weight
     for (let j = 0; j < NJ; j++) {

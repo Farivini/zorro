@@ -208,7 +208,7 @@ export function createGame(opt) {
   const sword = rig.sword;
   const tipLocal = rig.tipLocal;
   const capeM = mat({ uv: true, uvx: 10, uvy: 21, baseCol: [0.5, 0.47, 0.42], emi: [0.3, 0.3, 0.31], double: true, fill: 0.06, noise: 0.5 });
-  const loco = createLocomotion(THREE, { walkSpeed: 1.8, runSpeed: 4.0 });
+  const loco = createLocomotion(THREE, { walkSpeed: 1.55, runSpeed: 4.0 });
   // chapéu mais firme (na referência ele quase não balança)
   loco.params.hatW = 22;
   loco.params.hatZeta = 0.62;
@@ -216,17 +216,18 @@ export function createGame(opt) {
 
   // ---------- capa (pano simulado) ----------
   const CW = 9, CH = 12; // pontos
-  const capeW = 0.56, capeL = 1.25;
+  const capeW = 0.56, capeL = 0.95; // termina no meio da canela: as botas aparecem
   const capeGeo = new THREE.PlaneGeometry(capeW, capeL, CW - 1, CH - 1);
   const cP = [], cO = [];
   const anchorsLocal = [];
   for (let i = 0; i < CW; i++) {
     const t = i / (CW - 1) - 0.5;
-    anchorsLocal.push(new V3(t * capeW * 1.05, 0.19, -0.19 - (0.25 - t * t) * 0.18));
+    anchorsLocal.push(new V3(t * capeW * 1.05, 0.2, -0.17 - (0.25 - t * t) * 0.12));
   }
   const capeMesh = new THREE.Mesh(capeGeo, capeM);
   capeMesh.frustumCulled = false;
   scene.add(capeMesh);
+  if (opt.noCape) capeMesh.visible = false; // para testes do corpo sem a capa
   const restX = capeW / (CW - 1), restY = capeL / (CH - 1);
 
   function initCape() {
@@ -245,10 +246,10 @@ export function createGame(opt) {
 
   const tmp = new V3(), tmp2 = new V3();
   const colliders = [
-    { y: 1.32, r: 0.27 },
-    { y: 0.98, r: 0.24 },
-    { y: 0.6, r: 0.3 },
-    { y: 0.25, r: 0.36 },
+    { y: 1.32, r: 0.26 },
+    { y: 1.0, r: 0.23 },
+    { y: 0.65, r: 0.27 },
+    { y: 0.3, r: 0.3 },
   ];
   function stepCape(dt, wind) {
     const g = -9.8 * dt * dt;
@@ -400,6 +401,10 @@ export function createGame(opt) {
     viewW = w; viewH = h;
   }
 
+  const _sv = new V3(), _sr = new V3(), _su = new V3();
+  const snapMode = opt.snap === undefined ? 'px' : opt.snap;
+  // zona morta (metros, direita/cima da tela): a câmera fica parada enquanto ele anda no meio
+  const deadzone = opt.deadzone === undefined ? [1.0, 1.2] : opt.deadzone;
   function applyCamera() {
     const aspect = viewW / viewH;
     const base = aspect < 1 ? 10.5 : 8.5; // altura visivel em metros no zoom 1
@@ -417,6 +422,20 @@ export function createGame(opt) {
     cam.lookAt(camTarget.x + sx, camTarget.y, camTarget.z + sz);
     pMat.uniforms.uPx.value = (viewH * (opt.pixelRatio || 1)) / hgt;
     state.worldPerPx = hgt / (viewH * (opt.pixelRatio || 1));
+    if (snapMode) {
+      // prende a câmera ao pixel: a origem do mundo cai num pixel inteiro da tela
+      // (a rolagem continua suave, mas as letras não se redesenham borradas a cada quadro)
+      cam.updateMatrixWorld();
+      const wpp = state.worldPerPx;
+      const u = snapMode === 'cell' ? Math.min(44, Math.max(5, 0.075 / wpp)) : 1;
+      const W = viewW * (opt.pixelRatio || 1), H = viewH * (opt.pixelRatio || 1);
+      _sv.set(0, 0, 0).project(cam);
+      const ox = (_sv.x * 0.5 + 0.5) * W, oy = (_sv.y * 0.5 + 0.5) * H;
+      const dx = ox - Math.round(ox / u) * u, dy = oy - Math.round(oy / u) * u;
+      _sr.setFromMatrixColumn(cam.matrixWorld, 0); _su.setFromMatrixColumn(cam.matrixWorld, 1);
+      cam.position.addScaledVector(_sr, dx * wpp).addScaledVector(_su, dy * wpp);
+      cam.updateMatrixWorld();
+    }
   }
 
   // direcoes de tela para o mundo (camera olha de +x+z)
@@ -509,13 +528,14 @@ export function createGame(opt) {
     // capa: vento suave + rajadas
     const gust = 0.6 + Math.sin(time * 0.7) * 0.4 + Math.sin(time * 2.3) * 0.25;
     wind.set(-0.8 * gust, 0, -0.5 * gust);
-    stepCape(dt, wind);
+    if (!opt.noCape) stepCape(dt, wind);
 
     // luzes
     for (let i = 0; i < NL; i++) {
       const L = lights[i];
       if (L) {
-        const f = 1 + (Math.sin(time * 9 + L.seed) * 0.5 + Math.sin(time * 23 + L.seed * 3) * 0.5) * L.flick;
+        // tremor de chama lento e pequeno (o rápido fazia as letras das janelas piscarem)
+        const f = 1 + (Math.sin(time * 1.3 + L.seed) * 0.6 + Math.sin(time * 2.1 + L.seed * 3) * 0.4) * L.flick * 0.35;
         G.uL.value[i].set(L.pos.x, L.pos.y, L.pos.z, L.r);
         G.uLC.value[i].set(WARM.r, WARM.g, WARM.b).multiplyScalar(L.k * f);
         L.pl.intensity = L.base * f;
@@ -537,8 +557,21 @@ export function createGame(opt) {
     const closeK = Math.min(1, Math.max(0, (state.zoom - 1.3) / 1.4));
     const ty = 0.9 + 0.25 * closeK;
     const lead = 1.4 * ie * (1 - closeK);
-    camTarget.x += (state.x + screenUp.x * lead - camTarget.x) * Math.min(1, dt * 4);
-    camTarget.z += (state.z + screenUp.z * lead - camTarget.z) * Math.min(1, dt * 4);
+    if (deadzone && state.intro >= 1) {
+      // zona morta: a câmera só anda quando o herói sai de um retângulo central
+      const gx = state.x + screenUp.x * lead - camTarget.x, gz = state.z + screenUp.z * lead - camTarget.z;
+      const cr = gx * screenRight.x + gz * screenRight.z, cu = gx * screenUp.x + gz * screenUp.z;
+      const zk = 0.85 / Math.max(0.85, state.zoom); // no close a zona encolhe junto com a vista
+      const zr = deadzone[0] * zk, zu = deadzone[1] * zk;
+      const er = Math.sign(cr) * Math.max(0, Math.abs(cr) - zr), eu = Math.sign(cu) * Math.max(0, Math.abs(cu) - zu);
+      // fora da zona a câmera acompanha firme (sem atraso que deixe o herói sair da tela)
+      const k = Math.min(1, dt * 12);
+      camTarget.x += (screenRight.x * er + screenUp.x * eu) * k;
+      camTarget.z += (screenRight.z * er + screenUp.z * eu) * k;
+    } else {
+      camTarget.x += (state.x + screenUp.x * lead - camTarget.x) * Math.min(1, dt * 4);
+      camTarget.z += (state.z + screenUp.z * lead - camTarget.z) * Math.min(1, dt * 4);
+    }
     camTarget.y = ty;
     state.shake *= Math.exp(-dt * 14);
     applyCamera();

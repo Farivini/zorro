@@ -42,6 +42,7 @@ const ASCII_FRAG = `
   uniform vec4 uEdgeSlots; // barra, traço, barra, contrabarra
   uniform vec3 uBg; uniform float uGlow; uniform float uEdge; uniform float uGain; uniform float uFill;
   uniform float uVignette;
+  uniform float uAlign; uniform vec2 uId0; uniform vec2 uLowN; uniform vec2 uX0;
   float hash(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
   // prende a amostra dentro da área desenhada (fora dela a textura tem sobra preta, que virava uma coluna de | na borda)
   vec3 lowAt(vec2 uv){ uv = clamp(uv, uLowTexel, 1.0 - uLowTexel); return pow(max(texture2D(uLow, uv * uLowScale).rgb, vec3(0.0)), vec3(0.4545)); }
@@ -54,6 +55,8 @@ const ASCII_FRAG = `
     vec2 c = (id + 0.5) * uCell + uOff;
     vec2 uv = c / uRes;
     vec2 du = vec2(uCell / uRes.x, 0.0), dv = vec2(0.0, uCell / uRes.y);
+    // alinhado: cada letra lê exatamente o seu par de amostras (não desliza com a câmera)
+    if (uAlign > 0.5) { uv = (id - uId0 + 0.5) / uLowN; du = vec2(1.0 / uLowN.x, 0.0); dv = vec2(0.0, 1.0 / uLowN.y); }
     vec3 col = lowAt(uv);
     float l = lum(col);
     // bordas pela diferença de luz entre células vizinhas
@@ -77,7 +80,9 @@ const ASCII_FRAG = `
     vec3 gc = (col / mx) * mix(0.32, 1.25, b);
     vec3 fill = uBg + col * uFill;
     vec3 o = mix(fill, gc, m);
-    vec3 halo = texture2D(uHalo, (p / uRes) * uHaloScale).rgb;
+    vec2 hu = p / uRes;
+    if (uAlign > 0.5) hu = (p - uX0) / (uLowN * uCell);
+    vec3 halo = texture2D(uHalo, hu * uHaloScale).rgb;
     o += halo * uGlow;
     vec2 v = p / uRes - 0.5;
     o *= mix(1.0, 1.0 - uVignette, smoothstep(0.35, 0.85, length(v * vec2(1.0, 0.8)) * 1.25));
@@ -89,6 +94,7 @@ export function createAsciiPipeline(THREE, renderer, atlas, opts = {}) {
     cellWorld: 0.075, // tamanho da letra do cenário em metros
     minCell: 5, maxCell: 44, // em pixels do aparelho
     sub: 2, // amostras por letra (cada eixo) na textura pequena
+    align: true, // textura pequena presa às células (sem isso as letras "fervem" quando a câmera anda)
     glow: 0.7, edge: 0.16, gain: 1.45, fill: 0.2, vignette: 0.2,
     ...opts,
   };
@@ -116,6 +122,7 @@ export function createAsciiPipeline(THREE, renderer, atlas, opts = {}) {
       uEdgeSlots: { value: new THREE.Vector4(atlas.named.bar, atlas.named.dash, atlas.named.slash, atlas.named.back) },
       uBg: { value: new THREE.Vector3() }, uGlow: { value: P.glow }, uEdge: { value: P.edge }, uGain: { value: P.gain },
       uFill: { value: P.fill }, uVignette: { value: P.vignette },
+      uAlign: { value: P.align ? 1 : 0 }, uId0: { value: new THREE.Vector2() }, uLowN: { value: new THREE.Vector2(1, 1) }, uX0: { value: new THREE.Vector2() },
     },
     vertexShader: QUAD_VERT, fragmentShader: ASCII_FRAG, depthTest: false, depthWrite: false,
   });
@@ -126,6 +133,7 @@ export function createAsciiPipeline(THREE, renderer, atlas, opts = {}) {
   const haloScene = new THREE.Scene(); haloScene.add(haloQuad);
   const asciiScene = new THREE.Scene(); asciiScene.add(asciiQuad);
 
+  const lowCam = new THREE.OrthographicCamera();
   const depthMat = new THREE.MeshBasicMaterial({ colorWrite: false });
   const tmpV = new THREE.Vector3();
   const size = new THREE.Vector2();
@@ -135,7 +143,7 @@ export function createAsciiPipeline(THREE, renderer, atlas, opts = {}) {
     if (low && size.x === W && size.y === H) return;
     W = size.x; H = size.y;
     // aloca uma vez pelo menor tamanho de letra: zoom só muda a área usada (sem realocar)
-    maxLow = [Math.ceil((W / P.minCell) * P.sub) + 2, Math.ceil((H / P.minCell) * P.sub) + 2];
+    maxLow = [Math.ceil((W / P.minCell) + 8) * P.sub, Math.ceil((H / P.minCell) + 8) * P.sub];
     maxHalo = [Math.ceil(maxLow[0] / 4) + 1, Math.ceil(maxLow[1] / 4) + 1];
     if (low) { low.dispose(); halo.dispose(); }
     low = new THREE.WebGLRenderTarget(maxLow[0], maxLow[1], rtOpts);
@@ -146,17 +154,37 @@ export function createAsciiPipeline(THREE, renderer, atlas, opts = {}) {
   function render(scene, camera, frame) {
     ensure();
     const cellPx = Math.min(P.maxCell, Math.max(P.minCell, P.cellWorld / frame.worldPerPx));
-    const lw = Math.min(maxLow[0], Math.max(2, Math.round((W / cellPx) * P.sub)));
-    const lh = Math.min(maxLow[1], Math.max(2, Math.round((H / cellPx) * P.sub)));
-    const hw = Math.max(1, Math.ceil(lw / 4)), hh = Math.max(1, Math.ceil(lh / 4));
+    let lw = Math.min(maxLow[0], Math.max(2, Math.round((W / cellPx) * P.sub)));
+    let lh = Math.min(maxLow[1], Math.max(2, Math.round((H / cellPx) * P.sub)));
 
     // grade presa ao mundo: posição na tela da origem do mundo
     tmpV.set(0, 0, 0).project(camera);
     const ox = (tmpV.x * 0.5 + 0.5) * W, oy = (tmpV.y * 0.5 + 0.5) * H;
     const u = asciiMat.uniforms;
     u.uCell.value = cellPx;
-    u.uOff.value.set(ox - Math.floor(ox / cellPx) * cellPx, oy - Math.floor(oy / cellPx) * cellPx);
-    u.uShift.value.set(Math.floor(ox / cellPx), Math.floor(oy / cellPx));
+    const offX = ox - Math.floor(ox / cellPx) * cellPx, offY = oy - Math.floor(oy / cellPx) * cellPx;
+    const shX = Math.floor(ox / cellPx), shY = Math.floor(oy / cellPx);
+    u.uOff.value.set(offX, offY);
+    u.uShift.value.set(shX, shY);
+    let renderCam = camera;
+    if (P.align) {
+      // textura pequena presa às células: começa numa linha da grade (múltipla do período do halo, no mundo)
+      const hp = Math.max(1, Math.round(4 / P.sub));
+      const md = (a, b) => ((a % b) + b) % b;
+      const ix0 = -1 - md(-1 - shX, hp), iy0 = -1 - md(-1 - shY, hp);
+      const x0 = offX + ix0 * cellPx, y0 = offY + iy0 * cellPx;
+      let nx = Math.ceil((W - x0) / cellPx) + 1, ny = Math.ceil((H - y0) / cellPx) + 1;
+      nx = Math.ceil(nx / hp) * hp; ny = Math.ceil(ny / hp) * hp;
+      lw = nx * P.sub; lh = ny * P.sub;
+      u.uId0.value.set(ix0, iy0); u.uLowN.value.set(nx, ny); u.uX0.value.set(x0, y0);
+      lowCam.copy(camera);
+      const sx = (camera.right - camera.left) / W, sy = (camera.top - camera.bottom) / H;
+      lowCam.left = camera.left + x0 * sx; lowCam.right = lowCam.left + nx * cellPx * sx;
+      lowCam.bottom = camera.bottom + y0 * sy; lowCam.top = lowCam.bottom + ny * cellPx * sy;
+      lowCam.updateProjectionMatrix();
+      renderCam = lowCam;
+    }
+    const hw = Math.max(1, Math.ceil(lw / 4)), hh = Math.max(1, Math.ceil(lh / 4));
     u.uRes.value.set(W, H);
     u.uLowScale.value.set(lw / maxLow[0], lh / maxLow[1]);
     u.uLowTexel.value.set(0.6 / lw, 0.6 / lh);
@@ -178,7 +206,8 @@ export function createAsciiPipeline(THREE, renderer, atlas, opts = {}) {
     renderer.setClearColor(bg, 1);
     renderer.clear(true, true, false);
     camera.layers.set(LAYER_ENV);
-    renderer.render(scene, camera);
+    renderCam.layers.set(LAYER_ENV);
+    renderer.render(scene, renderCam);
 
     // 2) halo (cópia 4x menor)
     halo.viewport.set(0, 0, hw, hh);
@@ -202,7 +231,7 @@ export function createAsciiPipeline(THREE, renderer, atlas, opts = {}) {
     u.uHalo.value = halo.texture;
     renderer.render(asciiScene, quadCam);
     camera.layers.set(LAYER_FRONT);
-    renderer.render(scene, camera);
+    if (!frame.envOnly) renderer.render(scene, camera);
 
     camera.layers.mask = prevLayers;
     scene.background = prevBg;

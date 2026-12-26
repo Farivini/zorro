@@ -36,14 +36,15 @@ const HALO_FRAG = `
 
 const ASCII_FRAG = `
   uniform sampler2D uLow; uniform sampler2D uHalo; uniform sampler2D uAtlas;
-  uniform vec2 uRes; uniform vec2 uLowScale; uniform vec2 uHaloScale;
+  uniform vec2 uRes; uniform vec2 uLowScale; uniform vec2 uHaloScale; uniform vec2 uLowTexel;
   uniform float uCell; uniform vec2 uOff; uniform vec2 uShift;
   uniform float uN; uniform float uC; uniform float uV;
   uniform vec4 uEdgeSlots; // barra, traço, barra, contrabarra
   uniform vec3 uBg; uniform float uGlow; uniform float uEdge; uniform float uGain; uniform float uFill;
   uniform float uVignette;
   float hash(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
-  vec3 lowAt(vec2 uv){ return pow(max(texture2D(uLow, uv * uLowScale).rgb, vec3(0.0)), vec3(0.4545)); }
+  // prende a amostra dentro da área desenhada (fora dela a textura tem sobra preta, que virava uma coluna de | na borda)
+  vec3 lowAt(vec2 uv){ uv = clamp(uv, uLowTexel, 1.0 - uLowTexel); return pow(max(texture2D(uLow, uv * uLowScale).rgb, vec3(0.0)), vec3(0.4545)); }
   float lum(vec3 c){ return dot(c, vec3(0.3, 0.55, 0.15)); }
   void main(){
     vec2 p = gl_FragCoord.xy;
@@ -109,7 +110,7 @@ export function createAsciiPipeline(THREE, renderer, atlas, opts = {}) {
   const asciiMat = new THREE.ShaderMaterial({
     uniforms: {
       uLow: { value: null }, uHalo: { value: null }, uAtlas: { value: atlas.texture },
-      uRes: { value: new THREE.Vector2(1, 1) }, uLowScale: { value: new THREE.Vector2(1, 1) }, uHaloScale: { value: new THREE.Vector2(1, 1) },
+      uRes: { value: new THREE.Vector2(1, 1) }, uLowScale: { value: new THREE.Vector2(1, 1) }, uLowTexel: { value: new THREE.Vector2(0.01, 0.01) }, uHaloScale: { value: new THREE.Vector2(1, 1) },
       uCell: { value: 10 }, uOff: { value: new THREE.Vector2() }, uShift: { value: new THREE.Vector2() },
       uN: { value: atlas.N }, uC: { value: atlas.classes }, uV: { value: atlas.variants },
       uEdgeSlots: { value: new THREE.Vector4(atlas.named.bar, atlas.named.dash, atlas.named.slash, atlas.named.back) },
@@ -158,6 +159,7 @@ export function createAsciiPipeline(THREE, renderer, atlas, opts = {}) {
     u.uShift.value.set(Math.floor(ox / cellPx), Math.floor(oy / cellPx));
     u.uRes.value.set(W, H);
     u.uLowScale.value.set(lw / maxLow[0], lh / maxLow[1]);
+    u.uLowTexel.value.set(0.6 / lw, 0.6 / lh);
     u.uHaloScale.value.set(hw / maxHalo[0], hh / maxHalo[1]);
     u.uBg.value.set(frame.bg.r, frame.bg.g, frame.bg.b);
 

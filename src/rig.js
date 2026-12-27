@@ -445,7 +445,70 @@ function createLookRig(THREE, mat, C, opts) {
   arm(-1, 'R');
   arm(1, 'L');
 
+  if (opts.musket) {
+    buildMusket();
+  } else {
+    buildSword();
+  }
+  // v11: escopeta de pederneira (opts.musket): coronha comprida escura, cano claro, fecho e caçoleta do lado
+  // direito, vareta (só aparece na recarga). Fica no PEITO (rig.chest), não no pulso: quem posiciona a arma
+  // e põe as mãos nela (IK) é o combate. Eixo local: cano para +z, origem no punho da coronha (mão direita).
+  // rig.sword = o grupo da arma (cai inteiro quando o guarda cai), rig.bladeMesh = o cano (aviso laranja).
+  function buildMusket() {
+    const gun = (rig.sword = G());
+    chest.add(gun);
+    gun.position.set(-0.2, -0.45, 0.2);
+    const stockM = M('stock', { cell: cE * 0.7, baseCol: [0.36, 0.29, 0.22], emi: [0.17, 0.13, 0.1], fill: 0.1, noise: 0.3 });
+    const barrelM = M('barrel', { cell: 0.045, baseCol: [0.72, 0.74, 0.8], emi: [0.44, 0.45, 0.5], fill: 0.3 });
+    // coronha: soleira larga, punho fino, fuste até perto da boca (caixas juntas numa malha só)
+    add(gun, geo('stock', () => mergeGeos([
+      boxAt(0.05, 0.12, 0.24, 0, -0.06, -0.24),
+      boxAt(0.04, 0.055, 0.16, 0, -0.015, -0.06),
+      boxAt(0.045, 0.045, 0.62, 0, -0.012, 0.31),
+    ])), stockM);
+    // cano: uma fileira de letras (deslocado meia célula, a malha compensa)
+    const cb = 0.045;
+    rig.bladeMesh = add(gun, geo('barrel', () => {
+      const g = new THREE.CylinderGeometry(0.016, 0.019, 1.0, 6);
+      g.rotateX(Math.PI / 2);
+      g.translate(cb / 2, cb / 2, 0);
+      return g;
+    }), barrelM, -cb / 2, 0.032 - cb / 2, 0.46);
+    // fecho (miquelete) e caçoleta, do lado direito (-x)
+    add(gun, geo('lock', () => boxAt(0.03, 0.045, 0.08, 0, 0, 0)), strapM, -0.034, 0.025, 0.05);
+    // vareta: some até a recarga (o combate mexe nela)
+    const rod = add(gun, geo('rod', () => { const g = new THREE.CylinderGeometry(0.008, 0.008, 0.78, 4); g.rotateX(Math.PI / 2); return g; }), strapM, 0, 0.032, 0.6);
+    rod.visible = false;
+    rig.bladeMat = barrelM;
+    rig.tipLocal = new THREE.Vector3(0, 0.032, 0.97);
+    rig.musket = {
+      group: gun, rod,
+      muzzle: new THREE.Vector3(0, 0.032, 0.97), //  boca do cano
+      pan: new THREE.Vector3(-0.045, 0.05, 0.05), //  caçoleta (o '*' do fogo)
+      grip: new THREE.Vector3(0, -0.02, 0), //       mão direita
+      fore: new THREE.Vector3(0, -0.03, 0.3), //     mão esquerda (fuste)
+    };
+  }
+  function boxAt(w, h, d, x, y, z) {
+    const g = new THREE.BoxGeometry(w, h, d).toNonIndexed();
+    g.translate(x, y, z);
+    return g;
+  }
+  function mergeGeos(list) {
+    let n = 0;
+    for (const g of list) n += g.attributes.position.count;
+    const pos = new Float32Array(n * 3), nor = new Float32Array(n * 3);
+    let o = 0;
+    for (const g of list) { pos.set(g.attributes.position.array, o); nor.set(g.attributes.normal.array, o); o += g.attributes.position.array.length; }
+    const out = new THREE.BufferGeometry();
+    out.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+    out.setAttribute('normal', new THREE.BufferAttribute(nor, 3));
+    out.computeBoundingBox();
+    return out;
+  }
+
   // espada do guarda: guarda reta em cruz (diferente da concha do herói)
+  function buildSword() {
   const sword = (rig.sword = G());
   rig.wristR.add(sword);
   // v10: sabre de infantaria. Punho escuro, pomo e cruz finos e claros, lâmina mais larga e levemente curva
@@ -455,6 +518,7 @@ function createLookRig(THREE, mat, C, opts) {
   rig.bladeMesh = add(sword, geo('blade2', () => bladeGeometry(THREE, 0.95, 0.048, 0.014, 0.05, 0.05,
     (s) => (s < 0.8 ? 1 - 0.15 * s : 0.85 * Math.pow(Math.max(0, 1 - (s - 0.8) / 0.2), 0.7)))), bladeM, -0.025, -0.145, -0.025);
   rig.tipLocal = new THREE.Vector3(0, -1.08, 0.05);
+  }
 
   function leg(side, key) {
     const hip = G();

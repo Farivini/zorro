@@ -34,6 +34,12 @@
 //   walls: [{ minx, maxx, minz, maxz, h }] volumes sólidos do chão até h
 //   spawn, horseSpawn: { x, z, face }   enemySpawns: [{ x, z }]
 //   houses: [{ minx, maxx, minz, maxz, h }] as casas da fileira (depuração)
+//   v11: walls[i].kind ('adobe' | 'wood' | 'stone') para o tiro e a explosão;
+//   breakables: { mesh, list, material } peças quebráveis (fx/blast.js); cada peça:
+//            { id, type, mat, hp, hp0, rot, col, broken, parts: [{ role, geo }],
+//              circles (refs em solidCircles), boxes ([{ wall, plat, circles }]), deps, support, i0, i1, obb }
+//   shotBoxes: [{ x, y, z, hx, hy, hz, c, s, kind }] caixas giradas (casarão, torre) para o raio do tiro
+//   kegSpots: [{ x, z, rot }]           v11: onde ficam os barris de pólvora
 
 export function buildWorld(ctx) {
   const { THREE, scene, layer, addLight } = ctx;
@@ -140,6 +146,116 @@ export function buildWorld(ctx) {
     }
     geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
     return geo;
+  }
+
+  // ---------- v11: peças quebráveis ----------
+  // Cerca (por vão entre postes), caixotes e barril soltos, platibandas da frente
+  // das casas baixas e o guarda-corpo da sacada saem da junção estática e vão
+  // juntos numa malha só (1 desenho no cenário + 1 na profundidade). Cada vértice
+  // guarda a cor do material já multiplicada e o brilho próprio (aEmi). Quebrar
+  // uma peça só tira o trecho dela do índice (feito na hora da quebra, não por quadro).
+  // Os caixotes da casa 1 (caminho para os telhados) continuam estáticos de propósito.
+  const props = [];
+  const propMade = [];
+  // type: 'fence' | 'crate' | 'barrel' | 'parapet' | 'rail'; mat: 'wood' | 'barrel' | 'adobe'
+  function prop(type, mat, hp, rot, col) {
+    const p = {
+      id: props.length, type, mat, hp, hp0: hp, rot: rot || 0, col: col || [0.6, 0.55, 0.48],
+      broken: false, parts: [], circles: [], boxes: [], deps: [], support: -1,
+      i0: 0, i1: 0, obb: null, chunks: null,
+    };
+    props.push(p);
+    return p;
+  }
+  // como mesh(), mas a malha vai para a peça (role: 'post', 'rail', 'bal', 'box', 'trim', 'cap', 'body', 'hoop')
+  function pmesh(pr, role, geo, m, x, y, z, parent) {
+    const me = new THREE.Mesh(geo, m);
+    me.position.set(x || 0, y || 0, z || 0);
+    (parent || scene).add(me);
+    propMade.push({ me, pr, role });
+    return me;
+  }
+  const propM = new THREE.MeshLambertMaterial({ vertexColors: true });
+  // brilho por vértice (a cerca e as pinhas têm emissivo próprio)
+  propM.onBeforeCompile = (sh) => {
+    sh.vertexShader = sh.vertexShader
+      .replace('#include <common>', '#include <common>\nattribute vec3 aEmi;\nvarying vec3 vEmi;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvEmi = aEmi;');
+    sh.fragmentShader = sh.fragmentShader
+      .replace('#include <common>', '#include <common>\nvarying vec3 vEmi;')
+      .replace('vec3 totalEmissiveRadiance = emissive;', 'vec3 totalEmissiveRadiance = emissive + vEmi;');
+  };
+  propM.customProgramCacheKey = () => 'prop-emi-v11';
+  // junta as peças: geometria no mundo, cor e brilho por vértice, trecho do índice de cada peça
+  function buildProps() {
+    scene.updateMatrixWorld(true);
+    for (const { me, pr, role } of propMade) {
+      const g = me.geometry.clone().applyMatrix4(me.matrixWorld);
+      me.parent.remove(me);
+      const n = g.attributes.position.count;
+      const m = me.material, mc = m.color, e = m.emissive, ei = m.emissiveIntensity == null ? 1 : m.emissiveIntensity;
+      const col = new Float32Array(n * 3), emi = new Float32Array(n * 3);
+      const vc = m.vertexColors && g.attributes.color ? g.attributes.color.array : null;
+      for (let i = 0; i < n; i++) {
+        col[i * 3] = mc.r * (vc ? vc[i * 3] : 1); col[i * 3 + 1] = mc.g * (vc ? vc[i * 3 + 1] : 1); col[i * 3 + 2] = mc.b * (vc ? vc[i * 3 + 2] : 1);
+        emi[i * 3] = e.r * ei; emi[i * 3 + 1] = e.g * ei; emi[i * 3 + 2] = e.b * ei;
+      }
+      g.setAttribute('color', new THREE.BufferAttribute(col, 3));
+      g.setAttribute('aEmi', new THREE.BufferAttribute(emi, 3));
+      if (!g.index) {
+        const ix = new Uint16Array(n);
+        for (let i = 0; i < n; i++) ix[i] = i;
+        g.setIndex(new THREE.BufferAttribute(ix, 1));
+      }
+      for (const k of Object.keys(g.attributes)) if (k !== 'position' && k !== 'normal' && k !== 'color' && k !== 'aEmi') g.deleteAttribute(k);
+      pr.parts.push({ role, geo: g });
+    }
+    let nv = 0, ni = 0;
+    for (const p of props) for (const q of p.parts) { nv += q.geo.attributes.position.count; ni += q.geo.index.count; }
+    const pos = new Float32Array(nv * 3), nor = new Float32Array(nv * 3), col = new Float32Array(nv * 3), emi = new Float32Array(nv * 3);
+    const idx = nv > 65535 ? new Uint32Array(ni) : new Uint16Array(ni);
+    let vo = 0, io = 0;
+    for (const p of props) {
+      p.i0 = io;
+      // caixa orientada da peça (no giro dela): para tiro, raio da explosão e pedaços
+      const c = Math.cos(p.rot), s = Math.sin(p.rot);
+      let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity, z0 = Infinity, z1 = -Infinity;
+      for (const q of p.parts) {
+        const g = q.geo, n = g.attributes.position.count, a = g.attributes.position.array;
+        pos.set(a, vo * 3);
+        nor.set(g.attributes.normal.array, vo * 3);
+        col.set(g.attributes.color.array, vo * 3);
+        emi.set(g.attributes.aEmi.array, vo * 3);
+        const ia = g.index.array;
+        for (let i = 0; i < ia.length; i++) idx[io++] = ia[i] + vo;
+        for (let i = 0; i < n; i++) {
+          const wx = a[i * 3], wy = a[i * 3 + 1], wz = a[i * 3 + 2];
+          const lx = c * wx - s * wz, lz = s * wx + c * wz; // mundo -> giro da peça
+          if (lx < x0) x0 = lx; if (lx > x1) x1 = lx;
+          if (wy < y0) y0 = wy; if (wy > y1) y1 = wy;
+          if (lz < z0) z0 = lz; if (lz > z1) z1 = lz;
+        }
+        vo += n;
+      }
+      p.i1 = io;
+      const lcx = (x0 + x1) / 2, lcz = (z0 + z1) / 2;
+      p.obb = { x: c * lcx + s * lcz, y: (y0 + y1) / 2, z: -s * lcx + c * lcz, hx: (x1 - x0) / 2, hy: (y1 - y0) / 2, hz: (z1 - z0) / 2, c, s };
+    }
+    const out = new THREE.BufferGeometry();
+    out.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+    out.setAttribute('normal', new THREE.BufferAttribute(nor, 3));
+    out.setAttribute('color', new THREE.BufferAttribute(col, 3));
+    out.setAttribute('aEmi', new THREE.BufferAttribute(emi, 3));
+    out.setIndex(new THREE.BufferAttribute(idx, 1));
+    out.userData.fullIndex = idx.slice(); // para restaurar
+    out.computeBoundingSphere();
+    const me = new THREE.Mesh(out, propM);
+    me.layers.set(layer);
+    if (ctx.occLayer != null) me.layers.enable(ctx.occLayer);
+    me.matrixAutoUpdate = false;
+    me.frustumCulled = false;
+    scene.add(me);
+    return me;
   }
 
   // ---------- luz geral (lua) ----------
@@ -344,9 +460,14 @@ export function buildWorld(ctx) {
   const walls = [];
   const boxCircles = []; // círculos que imitam as caixas, só para o game.js antigo
   // registra um volume sólido do chão até h que também é andável em cima
-  function solid(minx, maxx, minz, maxz, h) {
-    walls.push({ minx, maxx, minz, maxz, h });
-    platforms.push({ minx, maxx, minz, maxz, y: h });
+  // kind (v11): material para o tiro e a explosão ('adobe' | 'wood' | 'stone'); devolve as entradas
+  // criadas (a peça quebrável usa para tirar a colisão quando quebra)
+  function solid(minx, maxx, minz, maxz, h, kind) {
+    const wall = { minx, maxx, minz, maxz, h, kind: kind || 'adobe' };
+    const plat = { minx, maxx, minz, maxz, y: h };
+    walls.push(wall);
+    platforms.push(plat);
+    const c0 = boxCircles.length;
     // contorno de círculos (r 0.45 a cada ~0.5 m) para quem só entende círculos
     const r = 0.45;
     const edge = (x0, z0, x1, z1) => {
@@ -356,6 +477,7 @@ export function buildWorld(ctx) {
     };
     edge(minx, minz, maxx, minz); edge(maxx, minz, maxx, maxz);
     edge(maxx, maxz, minx, maxz); edge(minx, maxz, minx, minz);
+    return { wall, plat, circles: boxCircles.slice(c0) };
   }
   const solidCircles = []; // obstáculos redondos de verdade [x, z, r, h]
 
@@ -399,17 +521,25 @@ export function buildWorld(ctx) {
       // platibanda (mureta de 0.25 m em volta do terraço, só visual)
       const pc = '#' + new THREE.Color(H.col).multiplyScalar(1.12).getHexString();
       const PH = 0.25, PT = 0.14;
-      const para = (sx, sz, x, z) => mesh(tint(new THREE.BoxGeometry(sx, PH, sz), pc, { noise: 0.1, rand: rnd2 }), wallM, x, h + PH / 2, z);
-      para(PT, w, X0 - PT / 2, zc); para(PT, w, xb + PT / 2, zc);
-      para(d - 2 * PT, PT, xc, z1 - PT / 2); para(d - 2 * PT, PT, xc, z0 + PT / 2);
+      const paraG = (sx, sz) => tint(new THREE.BoxGeometry(sx, PH, sz), pc, { noise: 0.1, rand: rnd2 });
+      // v11: a platibanda da frente (duas metades) e a do lado +z quebram (adobe); as de trás ficam.
+      // As cores saem na mesma sequência de antes (a metade é a mureta inteira encolhida)
+      const pcol = new THREE.Color(pc), pcl = [pcol.r * 0.9 + 0.12, pcol.g * 0.9 + 0.12, pcol.b * 0.9 + 0.12];
+      const half = [prop('parapet', 'adobe', 1.6, 0, pcl), prop('parapet', 'adobe', 1.6, 0, pcl)];
+      const sideP = prop('parapet', 'adobe', 1.6, 0, pcl);
+      const frontG = paraG(PT, w);
+      for (let k = 0; k < 2; k++) pmesh(half[k], 'body', k ? frontG : frontG.clone(), wallM, X0 - PT / 2, h + PH / 2, z0 + w * (0.25 + 0.5 * k)).scale.z = 0.5;
+      mesh(paraG(PT, w), wallM, xb + PT / 2, h + PH / 2, zc);
+      pmesh(sideP, 'body', paraG(d - 2 * PT, PT), wallM, xc, h + PH / 2, z1 - PT / 2);
+      mesh(paraG(d - 2 * PT, PT), wallM, xc, h + PH / 2, z0 + PT / 2);
       // capa clara em toda a volta (o contorno do terraço aparece de longe)
-      mesh(new THREE.BoxGeometry(PT + 0.06, 0.05, w + 0.06), rimM, X0 - PT / 2, h + PH + 0.02, zc);
+      for (let k = 0; k < 2; k++) pmesh(half[k], 'cap', new THREE.BoxGeometry(PT + 0.06, 0.05, w / 2 + 0.03), rimM, X0 - PT / 2, h + PH + 0.02, z0 - 0.03 + (w + 0.06) * (0.25 + 0.5 * k));
       mesh(new THREE.BoxGeometry(PT + 0.06, 0.05, w + 0.06), rimM, xb + PT / 2, h + PH + 0.02, zc);
-      mesh(new THREE.BoxGeometry(d + 0.06, 0.05, PT + 0.06), rimM, xc, h + PH + 0.02, z1 - PT / 2);
+      pmesh(sideP, 'cap', new THREE.BoxGeometry(d + 0.06, 0.05, PT + 0.06), rimM, xc, h + PH + 0.02, z1 - PT / 2);
       mesh(new THREE.BoxGeometry(d + 0.06, 0.05, PT + 0.06), rimM, xc, h + PH + 0.02, z0 + PT / 2);
       // pinhas nos cantos da frente (detalhe de platibanda colonial)
-      for (const zz of [z0 + 0.09, z1 - 0.09]) mesh(new THREE.BoxGeometry(0.2, 0.2, 0.2), rimM, X0 - 0.08, h + PH + 0.12, zz);
-      mesh(new THREE.BoxGeometry(0.2, 0.2, 0.2), rimM, xb + 0.09, h + PH + 0.12, z1 - 0.09);
+      [z0 + 0.09, z1 - 0.09].forEach((zz, k) => pmesh(half[k], 'knob', new THREE.BoxGeometry(0.2, 0.2, 0.2), rimM, X0 - 0.08, h + PH + 0.12, zz));
+      pmesh(sideP, 'knob', new THREE.BoxGeometry(0.2, 0.2, 0.2), rimM, xb + 0.09, h + PH + 0.12, z1 - 0.09);
       // cornija (faixa clara no alto da parede) na fachada e na lateral +z
       mesh(new THREE.BoxGeometry(0.12, 0.14, w + 0.14), trimM, X0 + 0.06, h - 0.14, zc);
       mesh(new THREE.BoxGeometry(d + 0.14, 0.14, 0.12), trimM, xc, h - 0.14, z1 + 0.06);
@@ -426,7 +556,7 @@ export function buildWorld(ctx) {
         const cx0 = xb + 0.25, cz0 = z0 + 0.25, cs = 0.55, ch = 0.95;
         mesh(tint(new THREE.BoxGeometry(cs, ch, cs), '#626b86', { noise: 0.15, rand: rnd2 }), wallM, cx0 + cs / 2, h + ch / 2, cz0 + cs / 2);
         mesh(new THREE.BoxGeometry(cs + 0.1, 0.08, cs + 0.1), rimM, cx0 + cs / 2, h + ch + 0.04, cz0 + cs / 2);
-        walls.push({ minx: cx0, maxx: cx0 + cs, minz: cz0, maxz: cz0 + cs, h: h + ch });
+        walls.push({ minx: cx0, maxx: cx0 + cs, minz: cz0, maxz: cz0 + cs, h: h + ch, kind: 'adobe' });
         platforms.push({ minx: cx0, maxx: cx0 + cs, minz: cz0, maxz: cz0 + cs, y: h + ch });
       }
 
@@ -473,24 +603,28 @@ export function buildWorld(ctx) {
   }
 
   // caixotes empilhados junto da casa 1 (degrau de 0.9 e pilha de 1.8)
-  function crate(minx, maxx, minz, maxz, y0, s) {
+  // pr (v11): peça quebrável que recebe as malhas (sem ela, fica estático)
+  function crate(minx, maxx, minz, maxz, y0, s, pr) {
     const cx = (minx + maxx) / 2, cz = (minz + maxz) / 2;
-    mesh(tint(new THREE.BoxGeometry(maxx - minx, s, maxz - minz, 2, 2, 2), '#6e5d48', { noise: 0.2, rand: rnd2 }), wallM, cx, y0 + s / 2, cz);
+    const put = pr ? (role, g, m, x, y, z) => pmesh(pr, role, g, m, x, y, z) : (role, g, m, x, y, z) => mesh(g, m, x, y, z);
+    put('box', tint(new THREE.BoxGeometry(maxx - minx, s, maxz - minz, 2, 2, 2), '#6e5d48', { noise: 0.2, rand: rnd2 }), wallM, cx, y0 + s / 2, cz);
     // ripas escuras na face +x e +z (viram traços)
-    mesh(new THREE.BoxGeometry(0.03, 0.08, maxz - minz), darkM, maxx + 0.01, y0 + s * 0.5, cz);
-    mesh(new THREE.BoxGeometry(maxx - minx, 0.08, 0.03), darkM, cx, y0 + s * 0.5, maxz + 0.01);
+    put('trim', new THREE.BoxGeometry(0.03, 0.08, maxz - minz), darkM, maxx + 0.01, y0 + s * 0.5, cz);
+    put('trim', new THREE.BoxGeometry(maxx - minx, 0.08, 0.03), darkM, cx, y0 + s * 0.5, maxz + 0.01);
   }
   {
     // pilha de dois encostada na fachada
     crate(X0, X0 + 0.9, -4.25, -3.35, 0, 0.9);
     crate(X0 + 0.02, X0 + 0.88, -4.22, -3.38, 0.9, 0.88);
-    solid(X0, X0 + 0.9, -4.25, -3.35, 1.78);
+    solid(X0, X0 + 0.9, -4.25, -3.35, 1.78, 'wood');
     // um sozinho na frente (primeiro degrau)
     crate(X0 + 0.9, X0 + 1.8, -4.3, -3.4, 0, 0.9);
-    solid(X0 + 0.9, X0 + 1.8, -4.3, -3.4, 0.9);
+    solid(X0 + 0.9, X0 + 1.8, -4.3, -3.4, 0.9, 'wood');
     // um caixote solto mais adiante (decoração que também serve de degrau)
-    crate(X0 + 0.1, X0 + 0.85, 7.9, 8.65, 0, 0.75);
-    solid(X0 + 0.1, X0 + 0.85, 7.9, 8.65, 0.75);
+    // v11: este quebra (não é o caminho da casa 1); a colisão dele sai junto
+    const loose = prop('crate', 'wood', 1.2, 0, [0.6, 0.53, 0.44]);
+    crate(X0 + 0.1, X0 + 0.85, 7.9, 8.65, 0, 0.75, loose);
+    loose.boxes.push(solid(X0 + 0.1, X0 + 0.85, 7.9, 8.65, 0.75, 'wood'));
   }
 
   // muro baixo entre as casas 2 e 3 (um pouco recuado da fachada)
@@ -509,19 +643,21 @@ export function buildWorld(ctx) {
       const za = 17.7 + (4 - k) * 0.45, zb = za + 0.45, y = 0.3 * k;
       mesh(tint(new THREE.BoxGeometry(sx1 - sx0, y, 0.45), '#5c5f6e', { noise: 0.2, dark: 0.25, y0: -y / 2, h: y, rand: rnd2 }), stoneM, (sx0 + sx1) / 2, y / 2, (za + zb) / 2);
       mesh(new THREE.BoxGeometry(sx1 - sx0 + 0.04, 0.04, 0.47), trimM, (sx0 + sx1) / 2, y + 0.01, (za + zb) / 2);
-      solid(sx0, sx1, za, zb, y);
+      solid(sx0, sx1, za, zb, y, 'stone');
     }
     // sacada: base de pedra cheia + laje clara + guarda-corpo escuro
     const bx0 = X0, bx1 = X0 + 1.1, bz0 = 16.3, bz1 = 17.7, by = 1.5;
     mesh(tint(new THREE.BoxGeometry(bx1 - bx0, by - 0.12, bz1 - bz0, 2, 3, 3), '#585b6b', { noise: 0.2, dark: 0.3, y0: -(by - 0.12) / 2, h: by - 0.12, rand: rnd2 }), stoneM, (bx0 + bx1) / 2, (by - 0.12) / 2, (bz0 + bz1) / 2);
     mesh(new THREE.BoxGeometry(bx1 - bx0 + 0.1, 0.12, bz1 - bz0 + 0.1), trimM, (bx0 + bx1) / 2, by - 0.06, (bz0 + bz1) / 2);
-    solid(bx0, bx1, bz0, bz1, by);
+    solid(bx0, bx1, bz0, bz1, by, 'stone');
     const railM = darkM;
+    // v11: guarda-corpo de madeira quebra (só visual, sem colisão)
+    const railP = prop('rail', 'wood', 0.8, 0, [0.45, 0.43, 0.5]);
     const rp = new THREE.BoxGeometry(0.05, 0.7, 0.05);
-    for (let z = bz0 + 0.05; z <= bz1 - 0.04; z += 0.2) mesh(rp, railM, bx1 - 0.03, by + 0.35, z);
-    for (let x = bx0 + 0.25; x <= bx1 - 0.04; x += 0.2) mesh(rp, railM, x, by + 0.35, bz0 + 0.03);
-    mesh(new THREE.BoxGeometry(0.07, 0.06, bz1 - bz0), M('#5e5390'), bx1 - 0.03, by + 0.72, (bz0 + bz1) / 2);
-    mesh(new THREE.BoxGeometry(bx1 - bx0, 0.06, 0.07), M('#5e5390'), (bx0 + bx1) / 2, by + 0.72, bz0 + 0.03);
+    for (let z = bz0 + 0.05; z <= bz1 - 0.04; z += 0.2) pmesh(railP, 'bal', rp, railM, bx1 - 0.03, by + 0.35, z);
+    for (let x = bx0 + 0.25; x <= bx1 - 0.04; x += 0.2) pmesh(railP, 'bal', rp, railM, x, by + 0.35, bz0 + 0.03);
+    pmesh(railP, 'rail', new THREE.BoxGeometry(0.07, 0.06, bz1 - bz0), M('#5e5390'), bx1 - 0.03, by + 0.72, (bz0 + bz1) / 2);
+    pmesh(railP, 'rail', new THREE.BoxGeometry(bx1 - bx0, 0.06, 0.07), M('#5e5390'), (bx0 + bx1) / 2, by + 0.72, bz0 + 0.03);
     // porta de cima acesa, atrás da sacada
     faceX(archGeo(1.0, 1.5), trimM, X0 + 0.015, by, 17.0);
     faceX(archGeo(0.8, 1.35), winM, X0 + 0.03, by, 17.0);
@@ -579,27 +715,43 @@ export function buildWorld(ctx) {
   const capM = M('#3a2008', '#ffc070', 1.3);
   const FENCE = { s0: -9, s1: 13, gate0: 1, gate1: 5 };
   const inGate = (s) => s > FENCE.gate0 + 0.05 && s < FENCE.gate1 - 0.05;
+  // v11: cada vão de 2 m (poste da esquerda, balaústres e corrimãos) é uma peça quebrável;
+  // o último vão de cada trecho leva também o poste da ponta
+  const fenceBays = []; // { a, b, pr }
   {
     const { s0, s1, gate0, gate1 } = FENCE;
     const postG = new THREE.BoxGeometry(0.16, 1.15, 0.16);
     const capG = new THREE.BoxGeometry(0.2, 0.16, 0.2);
     const balG = new THREE.BoxGeometry(0.05, 0.8, 0.05);
+    const railG = new THREE.BoxGeometry(2.0, 0.08, 0.1), rail2G = new THREE.BoxGeometry(2.0, 0.06, 0.08);
+    for (let s = s0; s < s1 - 0.01; s += 2.0) {
+      if (s + 1 > gate0 && s + 1 < gate1) continue;
+      fenceBays.push({ a: s, b: s + 2, pr: prop('fence', 'wood', 1.0, TH, [0.5, 0.47, 0.6]) });
+    }
+    const bayAt = (s) => {
+      let best = fenceBays[0], bd = 1e9;
+      for (const B of fenceBays) { const d = s < B.a ? B.a - s : s > B.b ? s - B.b : 0; if (d < bd) { bd = d; best = B; } }
+      return best;
+    };
     for (let s = s0; s <= s1 + 0.01; s += 2.0) {
       if (inGate(s)) continue;
-      mesh(postG, fenceM, s, 0.575, T_FENCE, frame);
-      mesh(capG, capM, s, 1.22, T_FENCE, frame);
+      // o poste é da peça que começa nele (na ponta do trecho, da peça que termina nele)
+      const B = fenceBays.find((q) => Math.abs(q.a - s) < 0.01) || bayAt(s);
+      pmesh(B.pr, 'post', postG, fenceM, s, 0.575, T_FENCE, frame);
+      pmesh(B.pr, 'cap', capG, capM, s, 1.22, T_FENCE, frame);
     }
     // balaústres finos entre os postes
     for (let s = s0 + 0.33; s < s1; s += 0.33) {
       if (Math.abs(((s - s0) % 2.0)) < 0.1) continue;
       if (s > gate0 && s < gate1) continue;
-      mesh(balG, fenceM, s, 0.45, T_FENCE, frame);
+      pmesh(bayAt(s).pr, 'bal', balG, fenceM, s, 0.45, T_FENCE, frame);
     }
-    // corrimãos (dois trechos, um de cada lado do portão)
-    for (const [a, b] of [[s0, gate0], [gate1, s1]]) {
-      mesh(new THREE.BoxGeometry(b - a, 0.08, 0.1), fenceM, (a + b) / 2, 0.98, T_FENCE, frame);
-      mesh(new THREE.BoxGeometry(b - a, 0.06, 0.08), fenceM, (a + b) / 2, 0.18, T_FENCE, frame);
+    // corrimãos (um trecho por vão)
+    for (const B of fenceBays) {
+      pmesh(B.pr, 'rail', railG, fenceM, (B.a + B.b) / 2, 0.98, T_FENCE, frame);
+      pmesh(B.pr, 'rail2', rail2G, fenceM, (B.a + B.b) / 2, 0.18, T_FENCE, frame);
     }
+    fenceBays.bayAt = bayAt;
   }
 
   // ---------- lampiões ----------
@@ -698,14 +850,21 @@ export function buildWorld(ctx) {
   }
 
   // ---------- caixotes e barril junto da parede ----------
+  // v11: todos quebram (madeira); o de cima da pilha cai inteiro quando o de baixo quebra
   {
     const crateM = M('#6e5d48');
-    [[8.6, 0.7, 0.9], [9.1, 1.5, 0.7], [8.7, 0.75, 0.6, 0.9], [-5.0, 0.6, 0.8]].forEach(([s, t, sz, y]) => {
+    const cr = [[8.6, 0.7, 0.9], [9.1, 1.5, 0.7], [8.7, 0.75, 0.6, 0.9], [-5.0, 0.6, 0.8]].map(([s, t, sz, y]) => {
       const p = P(s, t);
-      mesh(new THREE.BoxGeometry(sz, sz, sz), crateM, p.x, (y || 0) + sz / 2, p.z).rotation.y = s;
+      const pr = prop('crate', 'wood', 1.2, s, [0.6, 0.53, 0.44]);
+      pmesh(pr, 'box', new THREE.BoxGeometry(sz, sz, sz), crateM, p.x, (y || 0) + sz / 2, p.z).rotation.y = s;
+      return pr;
     });
+    cr[0].deps.push(cr[2].id); cr[2].support = cr[0].id;
     const p = P(-1.6, 0.6);
-    mesh(new THREE.CylinderGeometry(0.4, 0.4, 0.95, 12), crateM, p.x, 0.475, p.z);
+    const br = prop('barrel', 'barrel', 1.2, 0, [0.6, 0.53, 0.44]);
+    pmesh(br, 'body', new THREE.CylinderGeometry(0.4, 0.4, 0.95, 12), crateM, p.x, 0.475, p.z);
+    // aro escuro (vira um traço em volta; no estouro sai voando inteiro)
+    pmesh(br, 'hoop', new THREE.CylinderGeometry(0.41, 0.41, 0.07, 12, 1, true), darkM, p.x, 0.72, p.z);
   }
 
   // ---------- grama densa (um único InstancedMesh) ----------
@@ -769,6 +928,7 @@ export function buildWorld(ctx) {
   }
 
   mergeStatic();
+  const propsMesh = buildProps();
 
   // ---------- colisão ----------
   // O casarão é girado: fica só com círculos (paredes e telhado inclinado não
@@ -797,7 +957,9 @@ export function buildWorld(ctx) {
   for (let s = FENCE.s0 - 0.5; s <= FENCE.s1 + 0.5; s += 0.9) {
     if (s > FENCE.gate0 + 0.2 && s < FENCE.gate1 - 0.2) continue;
     const p = P(s, T_FENCE + 0.3);
-    solidCircles.push([p.x, p.z, 0.75, 1.3]);
+    const c = [p.x, p.z, 0.75, 1.3];
+    solidCircles.push(c);
+    fenceBays.bayAt(s).pr.circles.push(c); // v11: some junto com o vão
   }
   for (const c of lampCircles) solidCircles.push([c[0], c[1], c[2], 3.3]);
 
@@ -814,6 +976,23 @@ export function buildWorld(ctx) {
   const ph = P(6.5, 6.5);
   const horseSpawn = { x: ph.x, z: ph.z, face: Math.atan2(-U.x, -U.z) };
   const enemySpawns = [P(-1.0, 7.0), P(3.0, 8.5), P(-5.0, 6.0), P(1.5, 4.2), P(5.5, 9.0)].map((p) => ({ x: p.x, z: p.z }));
+  // v11: barris de pólvora (fx/kegs.js): dois juntos na cerca da praça (cadeia, quebram a cerca) e um junto da
+  // pilha de caixotes na frente do casarão. Longe da boca da rua (onde o herói começa) e dos caixotes da casa 1.
+  const kegSpots = [
+    { x: -1.95, z: 7.25, rot: 0.4 }, { x: 0.05, z: 6.75, rot: 1.9 },
+    { x: P(7.9, 1.5).x, z: P(7.9, 1.5).z, rot: 2.6 },
+  ];
 
-  return { circles, solidCircles, limit, bounds, platforms, walls, spawn, horseSpawn, enemySpawns, houses };
+  // v11: volumes para o tiro (raio) além de walls: corpo do casarão e torre (caixas giradas)
+  const obbST = (s0, s1, t0, t1, y1, kind) => {
+    const c = Math.cos(TH), s = Math.sin(TH), m = P((s0 + s1) / 2, (t0 + t1) / 2);
+    return { x: m.x, y: y1 / 2, z: m.z, hx: (s1 - s0) / 2, hy: y1 / 2, hz: (t1 - t0) / 2, c, s, kind };
+  };
+  const shotBoxes = [
+    obbST(HOUSE.s0, HOUSE.s1, -HOUSE.depth, 0, HOUSE.wall, 'adobe'),
+    obbST(5.5 - 2.1, 5.5 + 2.1, -11.5 - 2.1, -11.5 + 2.1, 8.5, 'adobe'),
+  ];
+  const breakables = { mesh: propsMesh, list: props, material: propM };
+
+  return { circles, solidCircles, limit, bounds, platforms, walls, spawn, horseSpawn, enemySpawns, houses, breakables, shotBoxes, kegSpots };
 }

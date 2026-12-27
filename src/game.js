@@ -18,6 +18,8 @@ import { createBlast } from './fx/blast.js';
 import { createKegs } from './fx/kegs.js';
 import { createFire } from './fx/fire.js';
 import { LAYER_ENV, LAYER_OCC } from './ascii/pipeline.js';
+import { createRope } from './level/rope.js';
+import { createPhase1, PHASE1_SPAWNS, PHASE1_ROPE } from './level/phase1.js';
 
 // v2: uHDR liga o brilho (bloom) do pós-processamento. Com uHDR = 0 a
 // imagem sai igual à v1. Com uHDR = 1, só o que tem uGlow passa de 1.0.
@@ -452,12 +454,15 @@ export function createGame(opt) {
 
   // o herói começa na praça: só os pontos longe dele viram guardas (eles acordam quando ele chega perto)
   const START = world.spawn ? { x: world.spawn.x, z: world.spawn.z } : { x: 1.6, z: 3.2 };
+  // v13: opt.phase liga a fase 1 (A praça): guardas por encontro, vida do herói, jaula, corda, sino e fuga
+  const PHASE = !!opt.phase && opt.enemies !== false && !opt.spawns;
   const enemySpawns = opt.enemies === false ? [] : opt.spawns ? opt.spawns.slice() : // opt.spawns: só testes
+    PHASE ? PHASE1_SPAWNS.map((p) => ({ ...p })) :
     (world.enemySpawns || []).filter((p) => Math.hypot(p.x - START.x, p.z - START.z) > 6.5);
   // v11: o guarda mais longe da boca da rua leva escopeta (sem explosões, ?explosoes=0, fica tudo como na v10)
   const gunsOn = opt.explosions !== false && opt.muskets !== false;
   if (!gunsOn) for (let i = 0; i < enemySpawns.length; i++) if (enemySpawns[i].musket) enemySpawns[i] = { x: enemySpawns[i].x, z: enemySpawns[i].z };
-  if (gunsOn && enemySpawns.length && !opt.spawns) {
+  if (gunsOn && enemySpawns.length && !opt.spawns && !PHASE) {
     let far = 0;
     for (let i = 1; i < enemySpawns.length; i++) {
       if (Math.hypot(enemySpawns[i].x - START.x, enemySpawns[i].z - START.z) > Math.hypot(enemySpawns[far].x - START.x, enemySpawns[far].z - START.z)) far = i;
@@ -465,15 +470,18 @@ export function createGame(opt) {
     enemySpawns[far] = { x: enemySpawns[far].x, z: enemySpawns[far].z, musket: true };
   }
   const fightStats = { down: 0, taken: 0, parries: 0 };
+  let phase = null; // v13: fase 1 (criada mais abaixo, quando tudo existe)
   const combat = createCombat(THREE, {
     scene, mat, C, createRig, createLocomotion, createSlash,
     hero: { rig, slash: slashA, getPos: () => ({ x: state.x, z: state.z }), getFace: () => state.face },
     spawns: enemySpawns, emit, glyphs: GL, cuts: opt.cuts === false ? null : cuts,
     screenRight, screenUp, circles: world.circles, bounds: world.bounds, envLayer: LAYER_ENV,
-    params: Object.assign({ aggro: 6.5 }, opt.combatParams || {}),
+    // v13: na fase os guardas não voltam (cada encontro vencido fica vencido) e a bala tira 2 marcas
+    params: Object.assign({ aggro: 6.5 }, PHASE ? { phase: true, respawn: Infinity, ballDmg: 2, max: 8 } : {}, opt.combatParams || {}),
     onEvent: opt.onCombatEvent || null, // só testes
     onHeroHit(dmg, from) {
       fightStats.taken += dmg;
+      if (phase) phase.hurt(dmg);
       state.shake = 0.12; state.pushX = -(from ? from.x : 0); state.pushZ = -(from ? from.z : 0);
       state.hitStop = Math.max(state.hitStop, 0.06);
       if (opt.onHeroHit) opt.onHeroHit(fightStats);
@@ -583,6 +591,55 @@ export function createGame(opt) {
     pan(p, misfire) { blast.panPuff(p, misfire); },
   } : null;
 
+  // ---------- v13: corda de contrapeso (casa 2), bainha e fase 1 ----------
+  const rope = createRope(THREE, { scene, mat, envLayer: LAYER_ENV, occLayer: LAYER_OCC, emit, GL, spot: PHASE1_ROPE });
+  // bainha no quadril esquerdo (+x): couro escuro; no parkour a espada vai para dentro dela
+  const sheathM = mat({ cell: 0.03, baseCol: [0.26, 0.2, 0.15], emi: [0.06, 0.045, 0.03], fill: 0.4 });
+  const scab = new THREE.Group();
+  scab.position.set(0.19, 0.0, 0.08);
+  scab.rotation.set(0.62, 0, 0.12);
+  rig.pelvis.add(scab);
+  {
+    const sg = new THREE.CylinderGeometry(0.024, 0.016, 0.9, 6);
+    const sm = new THREE.Mesh(sg, sheathM);
+    sm.position.set(-0.025, -0.62, -0.025);
+    scab.add(sm);
+  }
+  const swordHome = { parent: sword.parent, pos: sword.position.clone(), rot: sword.rotation.clone() };
+  let sheathed = false;
+  function setSheath(on) {
+    if (on === sheathed) return;
+    sheathed = on;
+    if (on) { scab.add(sword); sword.position.set(0, 0.0, 0); sword.rotation.set(0, 0, 0); }
+    else { swordHome.parent.add(sword); sword.position.copy(swordHome.pos); sword.rotation.copy(swordHome.rot); }
+    smearOk = false;
+  }
+  // assobio: o cavalo vem até o herói (andando como se fosse montado, com um "joystick" apontando para ele)
+  let horseCall = false;
+  const callInput = { mx: 0, my: 0, run: false };
+  let ropeState = null, ropeVy = 0, ropeLastY = 0;
+  if (PHASE) {
+    phase = createPhase1(THREE, {
+      scene, mat, C, createRig, createLocomotion, combat, horse, rope, envLayer: LAYER_ENV, occLayer: LAYER_OCC, emit, GL, world,
+      heroPos: () => hero.position,
+      riding: () => mountState === 'ride',
+      holding: () => input.actHeld,
+      parries: () => fightStats.parries,
+      shake: (k) => { if (k >= state.shake) { state.shake = k; state.pushX = 0; state.pushZ = 0; } },
+      respawn(x, y, z, face) {
+        mountState = null; mountT = 0; horseCall = false;
+        if (rope.active) rope.reset();
+        trav.setPos(x, y, z);
+        hero.position.copy(trav.pos);
+        loco.setFace(face); loco.setVel(0, 0);
+        state.x = hero.position.x; state.z = hero.position.z; state.face = face;
+        camTarget.set(state.x, camTarget.y, state.z);
+        state.camY = trav.pos.y;
+        fire.reset();
+      },
+    });
+  }
+
   function updateParts(dt) {
     for (let i = 0; i < MAXP; i++) {
       const p = parts[i];
@@ -661,7 +718,8 @@ export function createGame(opt) {
 
   // ---------- entrada ----------
   // jump/dodge/parry/mount/attack: verdadeiros só no quadro do aperto (o update apaga no fim)
-  const input = { mx: 0, my: 0, run: false, jump: false, dodge: false, parry: false, parryHeld: false, mount: false, attack: false };
+  // v13: kick (chute), act (botão de contexto: montar, corda, assobio) e actHeld (segurar: abrir a jaula)
+  const input = { mx: 0, my: 0, run: false, jump: false, dodge: false, parry: false, parryHeld: false, mount: false, attack: false, kick: false, act: false, actHeld: false };
 
   function slash() { input.attack = true; }
 
@@ -679,9 +737,14 @@ export function createGame(opt) {
   const noInput = { mx: 0, my: 0, run: false };
   const travCtx = { state: 'ground', vy: 0, speed: 0, t: 0, landing: 0, climbK: 0, horseGait: 0, horsePhase: 0, horseBob: 0, ledgeY: undefined, ledgeZ: undefined, slashWeight: 0 };
   const heroInfo = { x: 0, z: 0, face: 0, state: 'ground', busy: false };
-  const combatIn = { mx: 0, my: 0, attack: false, parry: false, parryHeld: false, dodge: false };
+  const combatIn = { mx: 0, my: 0, attack: false, parry: false, parryHeld: false, dodge: false, kick: false };
   let heroState = 'ground';
   const MOUNT_T = 0.5;
+  function canWhistle() {
+    if (!phase || mountState || trav.state !== 'ground') return false;
+    if (phase.stage !== 'fuga') return false;
+    return Math.hypot(state.x - horse.root.position.x, state.z - horse.root.position.z) > 3.0;
+  }
   function nearHorse() {
     // só do chão (do telhado ele sobe pulando na sela, não teleportado)
     if (trav.pos.y > 0.5) return false;
@@ -742,19 +805,35 @@ export function createGame(opt) {
       const goal = slashA.trail ? 1.5 : slashA.active ? 0.55 : 0.22;
       bg.value += (goal - bg.value) * (1 - Math.exp(-dt * 18));
     }
+    // v13: fase sem controle (abertura, derrota, fim): ninguém aperta nada (na abertura, qualquer botão pula)
+    if (phase && phase.stage === 'abertura' && (input.attack || input.jump || input.act || input.kick || input.dodge || input.parry)) phase.skip();
+    if (phase && phase.lock) {
+      input.mx = 0; input.my = 0; input.run = false;
+      input.jump = input.dodge = input.parry = input.parryHeld = input.mount = input.attack = input.kick = input.act = input.actHeld = false;
+    }
+    // v13: botão de contexto (E): perto do cavalo monta/desce, na estaca corta a corda, na fuga assobia
+    if (input.act) {
+      if (mountState === 'ride' || (!mountState && trav.state === 'ground' && nearHorse())) input.mount = true;
+      else if (!mountState && trav.state === 'ground' && rope.near(hero.position.x, hero.position.y, hero.position.z) && !slashA.active) {
+        rope.start(); ropeState = 'cut'; slashA.classic = true; slashA.trigger();
+      } else if (canWhistle()) {
+        horseCall = true;
+        for (let k = 0; k < 6; k++) emit({ x: state.x, y: 1.75, z: state.z, vx: (Math.random() - 0.5) * 0.8, vy: 0.9 + Math.random() * 0.6, vz: (Math.random() - 0.5) * 0.8, max: 0.6, size: 0.18, r: 0.9, gr: 0.9, b: 0.95, glyph: k & 1 ? GL.tilde : GL.tick, grav: -0.2 });
+      }
+    }
     const ts = trav.state;
-    heroState = mountState || ts;
+    heroState = rope.active ? 'rope' : mountState || ts;
 
     // combate: só no chão; quem dispara golpe, defesa e esquiva do herói é o combate
     combatIn.mx = input.mx; combatIn.my = input.my; combatIn.attack = input.attack;
-    combatIn.parry = input.parry; combatIn.parryHeld = input.parryHeld; combatIn.dodge = input.dodge;
+    combatIn.parry = input.parry; combatIn.parryHeld = input.parryHeld; combatIn.dodge = input.dodge; combatIn.kick = input.kick;
     // em cima de telhado conta como fora do plano da luta: guardas no chão não alcançam e ele não alcança os guardas
     const elevated = !mountState && trav.pos.y > 0.6;
     heroInfo.x = state.x; heroInfo.z = state.z; heroInfo.y = mountState ? 0 : trav.pos.y; heroInfo.face = state.face;
-    heroInfo.state = elevated && heroState === 'ground' ? 'roof' : heroState; heroInfo.busy = false;
+    heroInfo.state = elevated && heroState === 'ground' ? 'roof' : heroState; heroInfo.busy = !!(phase && phase.lock);
     combat.update(adt, combatIn, heroInfo);
     // golpe no ar/telhado também vale (só o combo clássico, com buffer: as variações com deslocamento são para o chão)
-    slashA.classic = heroState === 'air' || (heroState === 'ground' && elevated);
+    slashA.classic = heroState === 'air' || heroState === 'rope' || (heroState === 'ground' && elevated);
     if (input.attack && slashA.classic) slashA.trigger();
     if (combat.heroFace !== null && heroState === 'ground') loco.setFace(combat.heroFace);
 
@@ -773,7 +852,19 @@ export function createGame(opt) {
 
     // cavalo anda sempre (montado obedece ao joystick; solto fica parado respirando)
     horse.reinHands = mountState === 'ride' ? reinW : null;
-    horse.update(adt, mountState === 'ride' ? input : noInput, { ridden: mountState === 'ride', screenRight, screenUp, circles: world.circles, bounds: world.bounds });
+    let hIn = mountState === 'ride' ? input : noInput, hRid = mountState === 'ride';
+    if (horseCall && !mountState) {
+      const dx = state.x - horse.root.position.x, dz = state.z - horse.root.position.z, d = Math.hypot(dx, dz);
+      if (d < 1.9) horseCall = false;
+      else {
+        const k = Math.min(1, (d - 1.5) / 2.5);
+        callInput.mx = ((dx * screenRight.x + dz * screenRight.z) / d) * k;
+        callInput.my = ((dx * screenUp.x + dz * screenUp.z) / d) * k;
+        callInput.run = d > 6;
+        hIn = callInput; hRid = true;
+      }
+    } else if (mountState) horseCall = false;
+    horse.update(adt, hIn, { ridden: hRid, screenRight, screenUp, circles: world.circles, bounds: world.bounds });
     horse.saddle.getWorldPosition(seatW);
 
     if (mountState) {
@@ -801,6 +892,20 @@ export function createGame(opt) {
       }
       loco.setFace(horse.face);
       if (mountState) trav.pos.copy(hero.position).setY(0); // a travessia volta do lugar certo ao descer
+    } else if (rope.active) {
+      // v13: na corda: a corda manda no corpo (corta, sobe com o puxão, passa por cima da platibanda)
+      loco.update(adt, noInput, { screenRight, screenUp, lock: true });
+      const r = rope.update(adt);
+      ropeVy = adt > 0 ? (r.y - ropeLastY) / adt : 0; ropeLastY = r.y;
+      ropeState = r.phase;
+      hero.position.set(r.x, r.y, r.z);
+      loco.setFace(r.face);
+      if (!rope.active) {
+        ropeState = null;
+        trav.setPos(r.x, r.y, r.z);
+        hero.position.copy(trav.pos);
+        loco.setVel(0, 0);
+      }
     } else {
       const lock = ts === 'hang' || ts === 'climb';
       const v = loco.update(adt, input, { screenRight, screenUp, moveScale: slashA.moveScale, lunge: slashA.lunge, air: ts === 'air', lock });
@@ -832,7 +937,7 @@ export function createGame(opt) {
       // subindo: o corpo fica no ponto do pendurado e a pose faz a subida; no fim pula para cima
       hero.position.copy(trav.state === 'climb' ? hangRoot : trav.pos);
     }
-    heroState = mountState || trav.state;
+    heroState = rope.active ? 'rope' : mountState || trav.state;
     state.x = hero.position.x; state.z = hero.position.z;
     state.face = loco.face;
     hero.rotation.y = loco.face;
@@ -840,19 +945,28 @@ export function createGame(opt) {
     loco.pose(rig, adt);
     slashA.pose(rig, adt);
     // poses de travessia por cima
-    travCtx.state = heroState;
-    travCtx.vy = trav.vel.y;
+    // v13: na corda a pose usa as da travessia: cortando = chão, subindo = pendurado, passando = no ar
+    travCtx.state = heroState === 'rope' ? (ropeState === 'rise' ? 'hang' : ropeState === 'over' ? 'air' : 'ground') : heroState;
+    travCtx.vy = heroState === 'rope' ? ropeVy : trav.vel.y;
     travCtx.speed = mountState ? horse.speed : loco.speed;
     travCtx.t = mountState ? mountT : trav.t;
     travCtx.climbK = trav.state === 'climb' ? Math.min(1, trav.t / (trav.params.climbTime || 0.6)) : 0;
     travCtx.horseGait = horse.gait; travCtx.horsePhase = horse.phase; travCtx.horseBob = horse.bob;
     travCtx.slashWeight = slashA.weight || 0;
-    if ((heroState === 'hang' || heroState === 'climb') && trav.ledge) {
+    if (heroState === 'rope' && ropeState === 'rise') {
+      travCtx.ledgeY = rope.HAND; travCtx.ledgeZ = 0.36;
+    } else if ((heroState === 'hang' || heroState === 'climb') && trav.ledge) {
       const L = trav.ledge;
       travCtx.ledgeY = L.y - hero.position.y;
       travCtx.ledgeZ = -((L.x - hero.position.x) * L.nx + (L.z - hero.position.z) * L.nz);
     } else { travCtx.ledgeY = undefined; travCtx.ledgeZ = undefined; }
     travPose.pose(rig, adt, travCtx);
+    // v13: no parkour (corda, pendurado, subindo, telhados) a espada fica na bainha; golpe saca na hora
+    {
+      const park = heroState === 'rope' ? ropeState !== 'cut' : heroState === 'hang' || heroState === 'climb' ||
+        (!mountState && hero.position.y > 1.2);
+      setSheath(park && (!slashA.active || (heroState === 'rope' && ropeState !== 'cut')));
+    }
     if (mountState === 'ride') rig.wristL.getWorldPosition(reinW);
     for (const e of extras) if (e && e.update) e.update(adt, input, { x: state.x, z: state.z, face: state.face, time });
     hero.updateMatrixWorld(true);
@@ -976,6 +1090,7 @@ export function createGame(opt) {
     kegs.update(dt);
     fire.update(dt);
     frameInfo.blast = blast.frame;
+    if (phase) { phase.update(dt); frameInfo.fade = phase.fade; }
 
     // camera segue o heroi, com abertura inicial (perto -> longe)
     if (started) state.intro = Math.min(1, state.intro + dt / 3.2);
@@ -1011,6 +1126,11 @@ export function createGame(opt) {
       camTarget.z += (state.z + screenUp.z * lead - camTarget.z) * Math.min(1, dt * 4);
     }
     camTarget.y = ty;
+    // v13: abertura da fase: a câmera vem da jaula até o herói
+    if (phase && phase.cam) {
+      camTarget.set(phase.cam.x, phase.cam.y + 0.9, phase.cam.z);
+      state.zoom = phase.cam.zoom;
+    }
     // clima: chuva em volta da câmera, relâmpago, reflexo do herói nas poças
     weather.update(dt, camTarget, { x: state.x, y: mountState ? 9 : hero.position.y, z: state.z });
     {
@@ -1037,7 +1157,7 @@ export function createGame(opt) {
     applyCamera();
     G.uHero.value.set(state.x, 0, state.z);
     // bordas de entrada valem um quadro só
-    input.jump = false; input.dodge = false; input.parry = false; input.mount = false; input.attack = false;
+    input.jump = false; input.dodge = false; input.parry = false; input.mount = false; input.attack = false; input.kick = false; input.act = false;
     G.uFocus.value.set(camTarget.x, 0, camTarget.z);
     const fz = Math.max(state.zoom, 0.6);
     G.uFade.value.set(13 / Math.sqrt(fz) + 2, 24 / Math.sqrt(fz) + 3);
@@ -1137,6 +1257,7 @@ export function createGame(opt) {
   const frameInfo = {
     flash: 0,
     blast: null, // v11: clarão local da explosão para o pipeline
+    fade: 0, //    v13: 0..1 letras sumindo (derrota na fase)
     get worldPerPx() { return state.worldPerPx || 0.02; },
     bg: { r: BG.r, g: BG.g, b: BG.b },
     bgLinear: { r: Math.pow(BG.r, 2.2), g: Math.pow(BG.g, 2.2), b: Math.pow(BG.b, 2.2) },
@@ -1151,6 +1272,19 @@ export function createGame(opt) {
     get hits() { return dummyState.hits; },
     get heroState() { return heroState; },
     get canMount() { return !mountState && trav.state === 'ground' && nearHorse(); },
+    // v13: o que o botão de contexto faz agora: 'montar' | 'descer' | 'corda' | 'soltar' | 'assobio' | null
+    get context() {
+      if (phase && phase.lock) return null;
+      if (mountState === 'ride') return 'descer';
+      if (mountState || rope.active) return null;
+      if (trav.state === 'ground' && nearHorse()) return 'montar';
+      if (trav.state === 'ground' && rope.near(hero.position.x, hero.position.y, hero.position.z)) return 'corda';
+      if (phase && phase.context === 'cage') return 'soltar';
+      if (canWhistle()) return 'assobio';
+      return null;
+    },
+    phase, rope,
+    kick() { input.kick = true; },
     get riding() { return mountState === 'ride'; },
     get fight() { return { ...fightStats, alive: combat.alive, engaged: combat.engaged, counterOpen: combat.counterOpen }; },
     // v8: postura da defesa (0..1), guarda quebrada e choque de espadas (apertar golpe rápido)
@@ -1160,6 +1294,6 @@ export function createGame(opt) {
     resetDamage() { blast.reset(); kegs.reset(); fire.reset(); },
     kegs,
     fire, // v12: fogo que se espalha (API em fx/fire.js)
-    _debug: { parts, cuts, hero, dummy, rig, loco, slash: slashA, trav, horse, combat, travPose, weather, blast, debris, world, kegs, fire },
+    _debug: { parts, cuts, hero, dummy, rig, loco, slash: slashA, trav, horse, combat, travPose, weather, blast, debris, world, kegs, fire, rope, phase, get sheathed() { return sheathed; }, get horseCall() { return horseCall; } },
   };
 }

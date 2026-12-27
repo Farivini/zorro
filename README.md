@@ -1,7 +1,24 @@
-# O mascarado em ASCII
+# El Enmascarado (nome provisório)
 
-Cena de teste de um jogo de espadachim mascarado desenhado só com letras ASCII coladas nas superfícies 3D.
-Herói original (chapéu de aba larga, máscara, capa de pano, espada), pracinha de vila à noite, boneco de treino.
+Jogo de espadachim mascarado desenhado só com letras ASCII coladas nas superfícies 3D.
+Herói original (chapéu de aba larga, máscara, capa de pano, espada), vila de casas coloniais à noite.
+
+## Fase 1: A praça (v13)
+
+A primeira fase é também o primeiro contato com o jogo: ela ensina jogando, sem tutorial à parte, com uma dica curta embaixo da tela em cada trecho. Nesta noite os guardas prenderam o carpinteiro da vila por imposto atrasado; ele está numa jaula ao lado do casarão e vai para o presídio quando o dia nascer.
+
+1. Abertura (5 s, sem controle, qualquer botão pula): a câmera vai da jaula na chuva até o herói na boca da rua, com o título.
+2. Rua: um guarda azul sozinho. Ensina defender no branco, responder e o chute (desequilibra; golpe logo depois racha a cabeça dele).
+3. Corda: na casa 2 uma corda de contrapeso desce da roldana do terraço até uma estaca. Ação na estaca: ele corta a amarra, segura a ponta, o saco despenca e ele sobe de uma vez até o terraço. Um uso por vida.
+4. Telhados: no alto a espada vai para a bainha (golpe saca na hora). Pular para o telhado da casa 1 (segurar na beirada) e descer para a praça.
+5. Praça: um vinho (agressivo) e um azul (cauteloso) juntos: finta `~` e estocada.
+6. Escopeteiro perto do barril.
+7. Jaula: o último guarda tem a chave; depois, segurar ação 1,5 s abre a jaula e o carpinteiro foge pela rua.
+8. Fuga: o sino do portão toca e chegam dois guardas; ação assobia e o cavalo vem; sair a galope pelo portão termina a fase (tempo, aparadas e quedas).
+
+Vida: 5 marcas `#` no canto (espada tira 1, bala 2, explosão e fogo 1 ou 2); cada encontro vencido devolve 1. Sem vida as letras do mundo somem uma a uma e ele volta no último ponto de volta (boca da rua, terraço, praça, jaula) com as 5 marcas; o encontro em curso volta inteiro e os vencidos não voltam. Dificuldade única (normal). Uma seta laranja marca o próximo objetivo (na borda da tela quando ele está fora do quadro). No celular em pé aparece o aviso para deitar o celular e o jogo espera. `?livre=1` abre a cena livre de antes (sem fase, guardas voltando).
+
+Código da fase: `src/level/phase1.js` (roteiro, jaula, carpinteiro, sino, seta, vida, pontos de volta) e `src/level/rope.js` (corda); o combate ganhou encontros (`group`, `hold`, `dormant`, `K.release`, `K.wake`, `K.retry`) e o chute.
 
 ## Rodar
 
@@ -18,7 +35,9 @@ Na Vercel o projeto é detectado como Vite: build `npm run build`, saída `dist/
 - Celular: arraste na metade esquerda para andar (arrastar além do anel, ou o botão `>>`, corre inclinado). À direita: golpe (laranja, 3 golpes em sequência), pular, defender (segure; apertar na hora do golpe inimigo apara), esquiva (para o lado do joystick) e montar/descer (aparece perto do cavalo).
 - Luta: cada ataque do guarda tem seu aviso: `!` corte alto, `<- - -` estocada baixa (esquive de lado), `!!` dois golpes (apare os dois), `~` finta (não segure a defesa, espere a lâmina ficar branca). Defender na hora ou esquivar abre a resposta: golpe logo depois derruba. Segurar a defesa gasta postura (barra acima dos botões) e pode quebrar a guarda. Quando as lâminas se prendem, o botão de golpe pulsa: aperte rápido. O golpe muda com o joystick: para o inimigo é estocada, de lado é corte lateral, para trás é corte recuando; longe é afundo; cercado dos dois lados, giro.
 - Telhados: pule perto da beirada para se pendurar; empurre para a parede ou pule para subir, para trás para soltar. Caindo em cima da sela, ele monta direto.
-- Teclado: WASD ou setas, Shift corre, espaço pula, J golpe, K defende, L esquiva, E monta, `+`/`-` ou roda do mouse dão zoom.
+- Chute (v13, botão `v` ou F): empurra o guarda da frente e ele cambaleia; golpe logo em seguida é um corte de cima que racha a cabeça.
+- Ação (aparece quando tem o que fazer, ou E): montar/descer, corda, soltar (segure), assobio.
+- Teclado: WASD ou setas, Shift corre, espaço pula, J golpe, K defende, L esquiva, F chuta, E ação, `+`/`-` ou roda do mouse dão zoom.
 - Botão `*`: liga e desliga o brilho das luzes (halo).
 
 Clima: chuva em traços de letras, relâmpago de tempos em tempos (a grade enche de letras) e poças com reflexo das luzes e do herói; pisar na poça solta um anel de pontos.
@@ -35,7 +54,7 @@ Barris de pólvora: dois na cerca da praça e um junto dos caixotes do casarão 
 
 Fogo que se espalha (v12): madeira, barril, feno e palha pegam fogo e passam para o vizinho. Na boca da rua há fardos de feno ligando a ponta da cerca ao caixote solto, um alpendre de palha nas casas 3 e 4 e um telheiro de palha sobre a pilha de caixotes do casarão. Explosão perto acende; o que ela quebrou vira brasa acesa no chão. O fogo sobe mais fácil que desce, vai mais rápido a favor do vento e um pouco mais devagar na chuva. A peça queimando escurece e brilha em brasa; quando apaga, desaba em pedaços pretos, deixa uma mancha de queimado e brasa no chão por uns segundos (que ainda espalha). Fogo encostado num barril de pólvora acende o pavio. Os guardas não entram no fogo e quem é pego cambaleia e perde vida; você no fogo leva um empurrão e um dano leve. Teto de 14 focos ao mesmo tempo (o que ia pegar espera). As chamas são desenhadas no próprio cenário e viram letras da grade como o resto: calor que sobe e esfria, cortado por ruído que corre para cima, com a borda de cima dentada; o miolo fica branco amarelado (`@ M H #`) e as bordas num âmbar apagado (`+ = | /`), para o laranja forte continuar só na capa. A técnica é a clássica do fogo de demo, estudada nas peças de fogo da biblioteca [ASCII Magic](https://www.ascii-magic.com/ascii) (MIT); o código é nosso. Pelo console (`?debug=1`): `game.fire.igniteAt(-7.5, 0.4, 10, 1.3)` acende a ponta da cerca. `?fogo=0` tira o fogo.
 
-Parâmetros na URL: `?explosoes=0` tira explosões, peças quebrando, escopeta, barris e fogo, `?fogo=0` só o fogo, `?debug=1` deixa `game` no console, `?cortes=0` tira os pedaços e as lascas, `?chuva=0` tira a chuva e o relâmpago, `?raio=0` só o relâmpago, `?fps=1` mostra fps e resolução, `?fx=0` começa sem brilho, `?dpr=1.5` fixa a resolução, `?vib=0` tira a vibração no acerto.
+Parâmetros na URL: `?livre=1` abre a cena livre sem a fase, `?explosoes=0` tira explosões, peças quebrando, escopeta, barris e fogo, `?fogo=0` só o fogo, `?debug=1` deixa `game` no console, `?cortes=0` tira os pedaços e as lascas, `?chuva=0` tira a chuva e o relâmpago, `?raio=0` só o relâmpago, `?fps=1` mostra fps e resolução, `?fx=0` começa sem brilho, `?dpr=1.5` fixa a resolução, `?vib=0` tira a vibração no acerto.
 
 ## Como a imagem é feita
 

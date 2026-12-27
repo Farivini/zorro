@@ -487,6 +487,7 @@ export function createGame(opt) {
     escudo: ['escudo', 1], 'escudo-caiu': ['escudo', 1.3], acerto: ['acerto', 1], derrubou: ['derrubou', 1],
     'derrubou-contra': ['derrubou', 1.3], chute: ['chute', 1], 'herói-levou': ['levou', 1],
     'herói-baleado': ['levou', 1.3], 'de-cima': ['chute', 1.2], 'guarda-quebrou': ['defendeu', 1.2],
+    jogou: ['derrubou', 1.2], esbarrou: ['chute', 0.8], 'derrubou-outro': ['chute', 1], 'barril-caiu': ['escudo', 0.8],
   };
   let phase = null; // v13: fase 1 (criada mais abaixo, quando tudo existe)
   const combat = createCombat(THREE, {
@@ -636,11 +637,162 @@ export function createGame(opt) {
   const swordHome = { parent: sword.parent, pos: sword.position.clone(), rot: sword.rotation.clone() };
   let sheathed = false;
   function setSheath(on) {
-    if (on === sheathed) return;
+    if (on === sheathed || swordDown) return; // v16: espada no chão não vai para a bainha
     sheathed = on;
     if (on) { scab.add(sword); sword.position.set(0, 0.0, 0); sword.rotation.set(0, 0, 0); }
     else { swordHome.parent.add(sword); sword.position.copy(swordHome.pos); sword.rotation.copy(swordHome.rot); }
     smearOk = false;
+  }
+  // ---------- v16: mãos limpas e objetos ----------
+  // A espada pode voar da mão (guarda que desarma): fica no chão brilhando até ele pegar de volta (ação em cima).
+  // Sem espada na mão a luta é de mão (combat.unarmed); com objeto na mão (escada, ripa) o golpe é do objeto.
+  // pickups: o que a fase põe no mundo { kind: 'barril' | 'escada', x, z, mesh, gone }
+  const MAOS = opt.maos !== false;
+  let swordDown = false, swordFly = 0;
+  const swordAt = new V3(), swordFrom = new V3(), swordVel = new V3(), propAt = new V3();
+  const pickups = [];
+  let held = null, ripaHits = 0;
+  const propM = mat({ cell: 0.035, baseCol: [0.62, 0.48, 0.3], emi: [0.12, 0.09, 0.05], fill: 0.45 });
+  const ladderHeld = new THREE.Group();
+  {
+    const railG = new THREE.BoxGeometry(0.06, 2.3, 0.06), rungG = new THREE.BoxGeometry(0.5, 0.05, 0.05);
+    for (const x of [-0.25, 0.25]) { const m = new THREE.Mesh(railG, propM); m.position.set(x, 0, 0); ladderHeld.add(m); }
+    for (let i = 0; i < 6; i++) { const m = new THREE.Mesh(rungG, propM); m.position.set(0, -1.0 + i * 0.4, 0); ladderHeld.add(m); }
+    // atravessada nas mãos, na altura do peito, comprida para os lados
+    ladderHeld.position.set(0, -0.05, 0.1); ladderHeld.rotation.set(0, 0, Math.PI / 2);
+  }
+  const ripaHeld = new THREE.Mesh(new THREE.BoxGeometry(0.05, 1.05, 0.07), propM);
+  ripaHeld.position.set(0, -0.5, 0);
+  const headBarrels = []; // { e, mesh }
+  const barrelM = mat({ cell: 0.035, baseCol: [0.42, 0.3, 0.2], emi: [0.07, 0.05, 0.03], fill: 0.5 });
+  function holdProp(kind) {
+    dropProp(false);
+    held = kind; ripaHits = 0;
+    const m = kind === 'escada' ? ladderHeld : ripaHeld;
+    swordHome.parent.add(m);
+    combat.prop = kind;
+    sound('escudo', 0.6);
+  }
+  function dropProp(breakIt) {
+    if (!held) return;
+    const m = held === 'escada' ? ladderHeld : ripaHeld;
+    m.getWorldPosition(propAt); // (não mexe em swordAt: a espada no chão continua onde caiu)
+    if (m.parent) m.parent.remove(m);
+    if (held === 'escada') { const p = pickups.find((q) => q.kind === 'escada'); if (p) { p.gone = false; p.x = state.x + Math.sin(state.face) * 0.9; p.z = state.z + Math.cos(state.face) * 0.9; if (p.mesh) { p.mesh.visible = true; p.mesh.position.set(p.x, 0.05, p.z); p.mesh.rotation.set(Math.PI / 2, state.face, 0); } } }
+    if (breakIt) {
+      for (let k = 0; k < 9; k++) emit({ x: propAt.x, y: propAt.y, z: propAt.z, vx: (Math.random() - 0.5) * 3, vy: 1 + Math.random() * 2, vz: (Math.random() - 0.5) * 3, max: 0.7, size: 0.2, r: 0.75, gr: 0.6, b: 0.4, glyph: k & 1 ? GL.slash : GL.back, grav: 1 });
+      sound('escudo', 1.2);
+    }
+    held = null; combat.prop = null;
+  }
+  function dropSword(dx, dz) {
+    if (swordDown || !MAOS) return;
+    if (sheathed) { sheathed = false; }
+    swordDown = true; swordFly = 0.55;
+    sword.getWorldPosition(swordFrom);
+    scene.add(sword);
+    sword.position.copy(swordFrom);
+    // voa para trás do herói (longe do guarda), girando
+    // o ponto de queda tem de dar para alcançar: fora de paredes, postes e caixotes (tenta outras direções e
+    // distâncias menores; no pior caso cai aos pés dele)
+    const ang0 = Math.atan2(dx, dz) + (Math.random() - 0.5) * 0.9, B = world.bounds;
+    const free = (x, z) => {
+      if (x < B.minx + 1 || x > B.maxx - 1 || z < B.minz + 1 || z > B.maxz - 1) return false;
+      for (const c of world.circles) if ((c[3] == null || c[3] > 0.3) && Math.hypot(x - c[0], z - c[1]) < c[2] + 0.2) return false;
+      for (const w of world.walls) if (w.h > 0.3 && x > w.minx - 0.35 && x < w.maxx + 0.35 && z > w.minz - 0.35 && z < w.maxz + 0.35) return false;
+      return true;
+    };
+    swordAt.set(state.x, 0.06, state.z);
+    search: for (const dist of [2.6, 2.0, 1.4]) for (const da of [0, 0.6, -0.6, 1.2, -1.2, 1.9, -1.9, 2.6, -2.6, Math.PI]) {
+      const x = state.x + Math.sin(ang0 + da) * dist, z = state.z + Math.cos(ang0 + da) * dist;
+      if (free(x, z)) { swordAt.x = x; swordAt.z = z; break search; }
+    }
+    swordVel.set(swordAt.x - swordFrom.x, 0, swordAt.z - swordFrom.z);
+    smearOk = false;
+    sound('aparou', 1.3);
+  }
+  function pickSword() {
+    if (!swordDown) return;
+    dropProp(false);
+    swordDown = false; swordFly = 0;
+    swordHome.parent.add(sword); sword.position.copy(swordHome.pos); sword.rotation.copy(swordHome.rot);
+    smearOk = false;
+    sound('defendeu', 1.1);
+    for (let k = 0; k < 8; k++) emit({ x: state.x, y: 1.2, z: state.z, vx: (Math.random() - 0.5) * 2, vy: 1 + Math.random(), vz: (Math.random() - 0.5) * 2, max: 0.4, size: 0.16, r: 1, gr: 0.9, b: 0.7, glyph: GL.star, grav: 0.6 });
+  }
+  function swordUpdate(dt) {
+    combat.unarmed = MAOS && (swordDown || !!held);
+    slashA.weapon = !combat.unarmed ? null : held === 'escada' ? 'escada' : held ? null : 'fist'; // ripa: golpes de bastão (os da espada)
+    if (!swordDown) return;
+    if (swordFly > 0) {
+      swordFly = Math.max(0, swordFly - dt);
+      const k = 1 - swordFly / 0.55;
+      sword.position.set(swordFrom.x + swordVel.x * k, swordFrom.y + (swordAt.y - swordFrom.y) * k + 2.2 * k * (1 - k) * 2, swordFrom.z + swordVel.z * k);
+      sword.rotation.set(k * 9, 0.3, k * 5);
+      if (swordFly === 0) { sword.position.copy(swordAt); sword.rotation.set(Math.PI / 2, Math.random() * 6, 0); sound('escudo', 0.7); }
+    } else if (Math.random() < dt * 3) {
+      // brilho no chão: estrelinhas para achar a espada
+      emit({ x: swordAt.x + (Math.random() - 0.5) * 0.8, y: 0.15, z: swordAt.z + (Math.random() - 0.5) * 0.8, vx: 0, vy: 0.6, vz: 0, max: 0.5, size: 0.17, r: 1, gr: 0.88, b: 0.6, glyph: GL.star, grav: 0 });
+    }
+  }
+  // barril na cabeça do guarda (fica cego uns segundos)
+  function barrelOnHead(p, e) {
+    p.gone = true; if (p.mesh) p.mesh.visible = false;
+    const m = new THREE.Mesh(new THREE.CylinderGeometry(0.33, 0.36, 0.86, 10), barrelM);
+    e.rig.head.add(m);
+    m.position.set(0, -0.12, 0);
+    headBarrels.push({ e, m, p });
+    combat.blind(e.i, 4.2);
+    sound('escudo', 1.1);
+  }
+  function headBarrelUpdate() {
+    for (let i = headBarrels.length - 1; i >= 0; i--) {
+      const hb = headBarrels[i];
+      if (hb.e.alive && hb.e.blindT > 0) continue;
+      hb.m.getWorldPosition(propAt);
+      if (hb.m.parent) hb.m.parent.remove(hb.m);
+      for (let k = 0; k < 12; k++) emit({ x: propAt.x, y: propAt.y, z: propAt.z, vx: (Math.random() - 0.5) * 3, vy: 1 + Math.random() * 2, vz: (Math.random() - 0.5) * 3, max: 0.7, size: 0.2, r: 0.6, gr: 0.45, b: 0.3, glyph: k & 1 ? GL.dash : GL.bar, grav: 1 });
+      sound('escudo', 0.9);
+      headBarrels.splice(i, 1);
+    }
+  }
+  if (MAOS) combat.onDisarm = (dx, dz) => dropSword(dx, dz); // sem ?maos o guarda da chave luta como os outros
+  combat.onPropHit = (kind) => { if (kind === 'ripa' && ++ripaHits >= 3) dropProp(true); };
+  // ripa da cerca: perto da cerca, sem espada e sem objeto
+  const FTH0 = 0.26;
+  const nearFence = () => {
+    const t = (state.x + 2.8) * Math.sin(FTH0) + (state.z + 3.8) * Math.cos(FTH0), sAl = (state.x + 2.8) * Math.cos(FTH0) - (state.z + 3.8) * Math.sin(FTH0);
+    return Math.abs(t - 12.1) < 1.45 && sAl > -9 && sAl < 13 && !(sAl > 0.6 && sAl < 5.4);
+  };
+  // o que a ação faz agora (v16), na ordem: espada, barril na cabeça, escada, ripa, largar
+  function handsContext() {
+    if (!MAOS || mountState || trav.state !== 'ground' || hero.position.y > 0.5) return null;
+    if (swordDown && swordFly === 0 && Math.hypot(state.x - swordAt.x, state.z - swordAt.z) < 1.2) return 'espada';
+    if (!swordDown && !held) return null; // com espada na mão, os objetos não entram (a espada é a arma)
+    for (const p of pickups) {
+      if (p.gone || Math.hypot(state.x - p.x, state.z - p.z) > 1.3) continue;
+      if (p.kind === 'barril' && !held && combat.nearest(state.x, state.z, 2.4)) return 'barril';
+      if (p.kind === 'escada' && !held) return 'escada';
+    }
+    if (!held && nearFence()) return 'ripa';
+    if (held) return 'largar';
+    return null;
+  }
+  function handsAct(ctx) {
+    if (ctx === 'espada') { pickSword(); return; }
+    if (ctx === 'barril') {
+      const p = pickups.find((q) => !q.gone && q.kind === 'barril' && Math.hypot(state.x - q.x, state.z - q.z) <= 1.3);
+      const e = combat.nearest(state.x, state.z, 2.4);
+      if (p && e) barrelOnHead(p, e);
+      return;
+    }
+    if (ctx === 'escada') {
+      const p = pickups.find((q) => !q.gone && q.kind === 'escada' && Math.hypot(state.x - q.x, state.z - q.z) <= 1.3);
+      if (p) { p.gone = true; if (p.mesh) p.mesh.visible = false; holdProp('escada'); }
+      return;
+    }
+    if (ctx === 'ripa') { holdProp('ripa'); for (let k = 0; k < 5; k++) emit({ x: state.x, y: 0.8, z: state.z, vx: (Math.random() - 0.5) * 2, vy: 1, vz: (Math.random() - 0.5) * 2, max: 0.4, size: 0.16, r: 0.7, gr: 0.6, b: 0.75, glyph: GL.slash, grav: 1 }); return; }
+    if (ctx === 'largar') dropProp(false);
   }
   // assobio: o cavalo vem até o herói (andando como se fosse montado, com um "joystick" apontando para ele)
   let horseCall = false, actEdge = false, airTop = 0;
@@ -662,10 +814,15 @@ export function createGame(opt) {
       ignite(x, y, z) { fire.igniteAt(x, y, z, 0.9, 1.5); },
       fireNear(x, z, r) { for (const c of fire.hazards) if (Math.hypot(c[0] - x, c[1] - z) < r + c[2]) return true; return false; },
       sound,
+      pickups,
+      swordDown: () => swordDown,
+      swordAt: () => swordAt,
       parries: () => fightStats.parried,
       shake: (k) => { if (k >= state.shake) { state.shake = k; state.pushX = 0; state.pushZ = 0; } },
       respawn(x, y, z, face) {
         mountState = null; mountT = 0; horseCall = false;
+        pickSword(); dropProp(false); // v16: volta com a espada na mão
+        for (const p of pickups) { p.gone = false; if (p.mesh) { p.mesh.visible = true; if (p.home) { p.x = p.home.x; p.z = p.home.z; p.mesh.position.copy(p.home.pos); p.mesh.rotation.copy(p.home.rot); } } }
         if (rope.active) rope.reset();
         trav.setPos(x, y, z);
         hero.position.copy(trav.pos);
@@ -862,6 +1019,8 @@ export function createGame(opt) {
       if (mountState === 'ride' || (!mountState && trav.state === 'ground' && nearHorse())) input.mount = true;
       else if (!mountState && trav.state === 'ground' && rope.near(hero.position.x, hero.position.y, hero.position.z) && !slashA.active) {
         rope.start(); ropeState = 'cut'; slashA.classic = true; slashA.trigger(); sound('corda', 1);
+      } else if (handsContext()) {
+        handsAct(handsContext());
       } else if (phase && phase.context === 'fogo') {
         // v15: o botão acende o feno (quem acende é a fase)
       } else if (canWhistle()) {
@@ -880,7 +1039,9 @@ export function createGame(opt) {
     const elevated = !mountState && trav.pos.y > 0.6;
     heroInfo.x = state.x; heroInfo.z = state.z; heroInfo.y = mountState ? 0 : trav.pos.y; heroInfo.face = state.face;
     heroInfo.state = elevated && heroState === 'ground' ? 'roof' : heroState; heroInfo.busy = !!(phase && phase.lock);
+    swordUpdate(adt);
     combat.update(adt, combatIn, heroInfo);
+    headBarrelUpdate();
     // golpe no ar/telhado também vale (só o combo clássico, com buffer: as variações com deslocamento são para o chão)
     slashA.classic = heroState === 'air' || heroState === 'rope' || (heroState === 'ground' && elevated);
     if (input.attack && slashA.classic) slashA.trigger();
@@ -1361,6 +1522,7 @@ export function createGame(opt) {
       if (mountState || rope.active) return null;
       if (trav.state === 'ground' && nearHorse()) return 'montar';
       if (trav.state === 'ground' && rope.near(hero.position.x, hero.position.y, hero.position.z)) return 'corda';
+      { const hc = handsContext(); if (hc) return hc; }
       if (phase && phase.context === 'cage') return 'soltar';
       if (phase && phase.context === 'fogo') return 'fogo';
       if (canWhistle()) return 'assobio';
@@ -1377,6 +1539,6 @@ export function createGame(opt) {
     resetDamage() { blast.reset(); kegs.reset(); fire.reset(); },
     kegs,
     fire, // v12: fogo que se espalha (API em fx/fire.js)
-    _debug: { parts, cuts, hero, dummy, rig, loco, slash: slashA, trav, horse, combat, travPose, weather, blast, debris, world, kegs, fire, rope, phase, get sheathed() { return sheathed; }, get horseCall() { return horseCall; } },
+    _debug: { parts, cuts, hero, dummy, rig, loco, slash: slashA, trav, horse, combat, travPose, weather, blast, debris, world, kegs, fire, rope, phase, get sheathed() { return sheathed; }, get horseCall() { return horseCall; }, sword, pickups, swordAt, dropSword, get held() { return held; } },
   };
 }

@@ -284,6 +284,8 @@ export function createCombat(THREE, ctx) {
       group: spawns[i].group || null, hold: !!spawns[i].hold, dormant: !!spawns[i].dormant, key: !!spawns[i].key,
       kickedAt: -1e9,
       shield: !!rig.shield, //  v15: escudo na mão (cai com o chute)
+      disarm: !!spawns[i].disarm, disarmDone: false, // v16: bate forte na lâmina e a espada voa (uma vez)
+      blindT: 0, bumpCD: 0, flyT: 0, flyX: 0, flyZ: 0, // v16: barril na cabeça; arremessado
     });
   }
   const LCTX = { screenRight: { x: 1, z: 0 }, screenUp: { x: 0, z: 1 }, moveScale: 1, lunge: 0 };
@@ -478,7 +480,8 @@ export function createCombat(THREE, ctx) {
   const cw = [0, 0, 0];
   function startCounter(e) {
     let k = e.counterHint;
-    if (k !== 7 && k !== 8) {
+    if (K.unarmed && !K.prop) k = 13; // v16: resposta de mão: gancho que joga o guarda
+    else if (k !== 7 && k !== 8) {
       for (let i = 0; i < 3; i++) cw[i] = CK[i] === lastCounterK ? 0 : CW[i];
       k = CK[pickW(cw, 3)];
     }
@@ -529,7 +532,7 @@ export function createCombat(THREE, ctx) {
     if (!t) t = nearestEnemy(2.2); // alguém colado fora da mira: vira para ele
     intentK = 0; intentSide = 0; intentT = now;
     // AFUNDO: ninguém perto na mira, mas alguém a 2.6–4.8 m: estocada que cobre a distância
-    if (!t && !HS.active) {
+    if (!t && !HS.active && !K.unarmed) { // v16: sem espada não há afundo (os golpes de mão são curtos)
       const far = nearestEnemy(P.lungeMax, ax, az, 0.75, P.lungeMin - 0.2);
       if (far) {
         const dx = far.x - hx, dz = far.z - hz, d = Math.hypot(dx, dz);
@@ -544,14 +547,15 @@ export function createCombat(THREE, ctx) {
       }
     }
     if (t) {
-      faceTo(t.x, t.z, 0.3);
+      // v16: de mão limpa com o guarda só atrás sai cotovelada para trás: não vira para ele
+      if (!(K.unarmed && !K.prop && enemyBehind())) faceTo(t.x, t.z, 0.3);
       const dx = t.x - hx, dz = t.z - hz, d = Math.hypot(dx, dz);
       const tx = dx / d, tz = dz / d;
       if (hasStick) {
         const rel = jx * tx + jz * tz;
         if (rel > 0.72) intentK = 1; //                                     para o inimigo: estocada
         else if (rel > -0.5) { intentK = 2; intentSide = jx * tz - jz * tx; } // de lado: corte daquele lado
-        else if (!HS.active) {
+        else if (!HS.active && !K.unarmed) {
           // para trás: corte recuando (passo atrás cortando; volta para a medida)
           const k = rnd() < 0.5 ? 1 : 0;
           HS.dashAttack(k, -tx, -tz, 0.6, 1);
@@ -577,7 +581,28 @@ export function createCombat(THREE, ctx) {
   const POOL_K = [[0, 6, 4], [1, 0, 4], [2, 6, 2]];
   const POOL_W = [[3, 2, 2], [3, 1.5, 1.2], [3, 2.5, 0]];
   const pw = [0, 0, 0];
+  // v16: sem espada na mão. K.unarmed = mão limpa; K.prop = 'escada' | 'ripa' | null (o que ele segura)
+  K.unarmed = false; K.prop = null;
+  function enemyBehind() {
+    const fx = Math.sin(hface), fz = Math.cos(hface);
+    let front = false, back = false;
+    for (const e of enemies) {
+      if (!e.alive || e.dormant) continue;
+      const dx = e.x - hx, dz = e.z - hz, d = Math.hypot(dx, dz);
+      if (d > 1.9) continue;
+      const c = (dx * fx + dz * fz) / (d || 1);
+      if (c > 0.3) front = true; else if (c < -0.3) back = true;
+    }
+    return back && !front;
+  }
   function chooseStrike(step, prev) {
+    if (K.unarmed && K.prop === 'escada') { ev('golpe', 'escada', step); return 5; } // escada: gira e acerta em volta
+    if (K.unarmed && !K.prop) {
+      // mão limpa: jab, cruzado, gancho; guarda só atrás = cotovelada para trás
+      const k = enemyBehind() ? 12 : step === 0 ? 9 : step === 1 ? 10 : 11;
+      ev('golpe', HS.strikeNames[k], step);
+      return k;
+    }
     if (step === 0) { lastCombo[0] = comboSeq[0]; lastCombo[1] = comboSeq[1]; lastCombo[2] = comboSeq[2]; comboSeq[0] = comboSeq[1] = comboSeq[2] = -1; }
     let k = -1;
     const fresh = now - intentT < 0.6;
@@ -609,7 +634,11 @@ export function createCombat(THREE, ctx) {
     if (st.counter) {
       const e = counterTarget;
       counterTarget = null;
-      if (e && e.alive && distHero(e) <= 2.7) { killEnemy(e, true, kind === 7 ? 1 : kind === 8 ? 0 : 2); return; }
+      if (e && e.alive && distHero(e) <= 2.7) {
+        if (st.fist) { throwEnemy(e); return; }
+        if (K.unarmed && K.prop && K.onPropHit) K.onPropHit(K.prop, e.i); // v16: resposta com a ripa também gasta a ripa
+        killEnemy(e, true, kind === 7 ? 1 : kind === 8 ? 0 : 2); return;
+      }
     }
     if (st.spin) {
       // giro: todos em volta
@@ -624,7 +653,7 @@ export function createCombat(THREE, ctx) {
     for (const e of enemies) {
       if (!e.alive) continue;
       const dx = e.x - hx, dz = e.z - hz, d = Math.hypot(dx, dz);
-      if (d > bd || (d > 0.3 && (dx * fx + dz * fz) / d < P.heroCone)) continue;
+      if (d > bd || (d > 0.3 && (st.back ? -(dx * fx + dz * fz) / d < 0.3 : (dx * fx + dz * fz) / d < P.heroCone))) continue;
       best = e; bd = d;
     }
     dashTarget = null;
@@ -653,7 +682,8 @@ export function createCombat(THREE, ctx) {
       ev('escudo', e.i);
       return;
     }
-    const canBlock = (e.state === 'circle' || e.state === 'recover' || e.state === 'approach' || e.state === 'block' || e.state === 'retreat') && !heavy;
+    if (K.unarmed && K.onPropHit && K.prop) K.onPropHit(K.prop, e.i);
+    const canBlock = (e.state === 'circle' || e.state === 'recover' || e.state === 'approach' || e.state === 'block' || e.state === 'retreat') && !heavy && !(e.blindT > 0);
     if (canBlock && !st.spin && stp !== 3) {
       // o agressivo às vezes prende a lâmina de propósito (choque); senão pode defender
       if (!e.musket && e.T.bind > 0 && rnd() < e.T.bind * 0.5 && !bindE && !attacker) { startBind(e, 'aceitou'); return; }
@@ -676,7 +706,7 @@ export function createCombat(THREE, ctx) {
     e.blockRow++;
     e.riposteAt = -1;
     e.hp -= heavy ? 2 : 1;
-    if (cuts) cutBody(e, kind, heavy, fx, fz, e.hp <= 0);
+    if (cuts && !K.unarmed) cutBody(e, kind, heavy, fx, fz, e.hp <= 0);
     burst(px, py, pz, heavy ? 30 : 20, heavy ? 1.3 : 1.0, false);
     e.flashT = 0.1;
     if (attacker === e) endAttack(e, 0.3);
@@ -689,7 +719,8 @@ export function createCombat(THREE, ctx) {
     }
     onClash(px, py, pz, heavy ? 0.6 : 0.45, -fx, -fz, e.root);
     e.slash.hitReact(fx, fz, e.face, heavy ? 1.3 : 1, kind);
-    e.state = 'hit'; e.t = 0;
+    if (e.blindT > 0) e.state = 'blind'; // v16: com o barril na cabeça continua às cegas
+    else { e.state = 'hit'; e.t = 0; }
     ev('acerto', e.i, e.hp);
   }
   // ---------- v9: o corte tira pedaços ----------
@@ -735,6 +766,43 @@ export function createCombat(THREE, ctx) {
     cuts.chip(cutP.x, cutP.y, cutP.z, big ? 30 : 22, -fx, -fz, big ? 1.45 : 1.2, cutCol, 0.17);
   }
 
+  // v16: resposta de mão: o guarda é jogado (voa ~2 m na direção do golpe) e fica no chão
+  let flySeq = 0;
+  function throwEnemy(e) {
+    const dx = e.x - hx, dz = e.z - hz, d = Math.hypot(dx, dz) || 1;
+    killEnemy(e, true, 2);
+    e.flyT = 0.45; e.flyX = (dx / d) * 5.2; e.flyZ = (dz / d) * 5.2; e.flyId = ++flySeq;
+    ev('jogou', e.i);
+  }
+  // v16: esbarrão (colega cego, guarda arremessado): cambaleia; forte = perde 1 de vida
+  function bump(o, fromX, fromZ, hard) {
+    if (!o.alive) return;
+    const dx = o.x - fromX, dz = o.z - fromZ, d = Math.hypot(dx, dz) || 1;
+    if (attacker === o) endAttack(o, 0.4);
+    if (hard) o.hp -= 1;
+    if (o.hp <= 0) { killEnemy(o, false, 0, { x: fromX, z: fromZ }); return; }
+    if (o.state === 'blind') return;
+    o.slash.stagger(dx / d, dz / d, o.face, P.staggerT);
+    o.state = 'stagger'; o.t = 0; o.kickedAt = -1e9;
+    burst(o.x, 1.2, o.z, 10, 0.8, false);
+  }
+  // v16: barril na cabeça do guarda i: fica cego dur segundos
+  K.blind = function (i, dur) {
+    const e = enemies[i];
+    if (!e || !e.alive || e.dormant || e.musket) return false;
+    if (attacker === e) endAttack(e, 0.5);
+    if (bindE === e) releaseBind();
+    e.hold = false;
+    e.state = 'blind'; e.t = 0; e.wanderT = 0; e.blindT = dur || 4; e.bumpCD = 0.4; e.wx = e.x; e.wz = e.z;
+    e.slash.setStance(0, 0, 0);
+    ev('cego', e.i);
+    return true;
+  };
+  K.nearest = function (x, z, r) {
+    let best = null, bd = r;
+    for (const e of enemies) { if (!e.alive || e.dormant) continue; const d = Math.hypot(e.x - x, e.z - z); if (d < bd) { bd = d; best = e; } }
+    return best;
+  };
   const DEATH = ['senta', 'ajoelha', 'gira'];
   // from (v11, opcional): {x, z} de onde veio a força (explosão); sem ele, do herói
   function killEnemy(e, counter, variant, from) {
@@ -750,9 +818,10 @@ export function createCombat(THREE, ctx) {
     lastDeath = variant;
     e.slash.setStance(0, 0, 0);
     e.slash.down(fx, fz, e.face, variant);
-    if (cuts) cutDown(e, fx, fz, counter || variant === 2);
-    // v13: resposta logo depois do chute: o corte alto racha a cabeça
-    if (counter && now - e.kickedAt < P.kickWin + 0.8) { if (cuts) headSplit(e, fx, fz); ev('rachou', e.i); }
+    if (cuts && !K.unarmed) cutDown(e, fx, fz, counter || variant === 2);
+    // v13: resposta logo depois do chute: o corte alto racha a cabeça (v16: de mão limpa só derruba)
+    if (counter && now - e.kickedAt < P.kickWin + 0.8 && !K.unarmed) { if (cuts) headSplit(e, fx, fz); ev('rachou', e.i); }
+    e.blindT = 0;
     if (attacker === e) endAttack(e, 0.6);
     if (counterE === e) { counterE = null; counterUntil = -1e9; }
     K.alive--;
@@ -965,6 +1034,19 @@ export function createCombat(THREE, ctx) {
       startBind(e, 'tempo');
       return false;
     }
+    // v16: o guarda que desarma: a primeira vez que a lâmina dele bate na espada (aparada ou defesa), ela voa
+    if (e.disarm && K.onDisarm && !e.disarmDone && !K.unarmed && last && ((now - parryT <= P.parryWin && HS.action !== 'hit') || guarding()) && !broken) {
+      e.disarmDone = true;
+      HS.deflect(false, fx, fz);
+      burst(cx, cy, cz, 30, 1.3, true);
+      clashMark(cx, cy, cz, 0.9);
+      onClash(cx, cy, cz, 0.7);
+      endAttack(e, 0.9);
+      nextAttackAt = Math.max(nextAttackAt, now + 1.2);
+      if (K.onDisarm) K.onDisarm(-fx, -fz);
+      ev('desarmou', e.i);
+      return false;
+    }
     if (now - parryT <= P.parryWin && HS.action !== 'hit' && !broken) {
       // APARADA no tempo
       HS.deflect(true, fx, fz);
@@ -1063,6 +1145,8 @@ export function createCombat(THREE, ctx) {
   function updateEnemy(e, dt) {
     if (e.state === 'gone') return;
     e.t += dt;
+    // v16: o tempo de cego corre mesmo fora do estado 'blind' (um chute ou golpe interrompe a andança)
+    if (e.blindT > 0 && e.state !== 'blind') { e.blindT -= dt; if (e.blindT <= 0) { e.blindT = 0; ev('barril-caiu', e.i); } }
     const S = e.slash, dh = distHero(e);
     let walk = false; // true: anda pela locomoção (de frente para onde vai); false: postura de luta
     switch (e.state) {
@@ -1227,6 +1311,23 @@ export function createCombat(THREE, ctx) {
         if (e.reloadLeft <= 0) { e.reloadLeft = 0; e.loaded = true; e.state = 'circle'; e.t = 0; ev('carregou', e.i); }
         break;
       }
+      case 'blind': {
+        // v16: barril na cabeça: anda às cegas, esbarra nos colegas; quando o barril cai, fica tonto
+        walk = true;
+        e.blindT -= dt; e.bumpCD -= dt;
+        if (e.t > e.wanderT) { e.t = 0; e.wanderT = 0.6 + rnd() * 0.7; const a = rnd() * Math.PI * 2; e.wx = e.x + Math.cos(a) * 1.6; e.wz = e.z + Math.sin(a) * 1.6; }
+        walkTo(e, dt, e.wx, e.wz, false);
+        if (e.bumpCD <= 0) for (const o of enemies) {
+          // contato: a separação dos guardas (P.sepEnemy) não deixa chegarem mais perto que isso
+          if (o === e || !o.alive || o.dormant || Math.hypot(o.x - e.x, o.z - e.z) > P.sepEnemy + 0.12) continue;
+          e.bumpCD = 0.9;
+          bump(o, e.x, e.z); bump(e, o.x, o.z);
+          ev('esbarrou', e.i, o.i);
+          break;
+        }
+        if (e.blindT <= 0) { e.blindT = 0; e.state = 'stagger'; e.t = 0; e.slash.stagger(Math.sin(e.face), Math.cos(e.face), e.face, P.staggerT); if (K.onUnblind) K.onUnblind(e.i); ev('barril-caiu', e.i); }
+        break;
+      }
       case 'stagger':
         stanceMove(e, dt, 0, 0, 1.5);
         if (e.t > (now - e.kickedAt < P.kickWin + 0.05 ? P.kickWin : P.staggerT) && counterTarget !== e) { e.state = 'recover'; e.t = 0; }
@@ -1244,6 +1345,18 @@ export function createCombat(THREE, ctx) {
     }
     // deslocamento das ações (recuos, cambaleio, queda)
     e.x += S.moveVel.x * dt; e.z += S.moveVel.z * dt;
+    // v16: arremessado: voa uns metros e derruba quem estiver no caminho
+    if (e.flyT > 0) {
+      const k = Math.min(1, e.flyT / 0.45);
+      e.x += e.flyX * k * dt; e.z += e.flyZ * k * dt;
+      e.flyT -= dt;
+      for (const o of enemies) {
+        if (o === e || !o.alive || o.dormant || o.state === 'stagger' || o.thrownBy === e.flyId || Math.hypot(o.x - e.x, o.z - e.z) > P.sepEnemy + 0.12) continue;
+        o.thrownBy = e.flyId; // um arremesso acerta cada colega uma vez só (o cego não cambaleia, então não basta o estado)
+        bump(o, e.x, e.z, true);
+        ev('derrubou-outro', o.i);
+      }
+    }
     // golpe acontecendo: o golpe manda; no aviso a lâmina já está trocada
     if ((e.state === 'strike' || e.state === 'windup' || e.state === 'feint') && !e.hot && !e.pending && now >= e.impactAt - P.parryWin) {
       e.hot = true;
@@ -2070,6 +2183,7 @@ export function createCombat(THREE, ctx) {
   function revive(e) {
       e.alive = true; e.hp = P.hp; e.x = e.spawn.x; e.z = e.spawn.z; e.state = 'idle'; e.t = 0;
       e.vx = 0; e.vz = 0; e.hot = false; e.pending = false; e.flashT = 0; e.blockRow = 0; e.dIdx = 0; e.riposteAt = -1; e.scripted = null;
+      e.blindT = 0; e.flyT = 0; e.disarmDone = false;
       e.R = e.Rgoal = e.musket ? P.mDist : e.T.ring[0] + (e.T.ring[1] - e.T.ring[0]) * ((e.i * 0.37) % 1);
       if (e.musket) { e.loaded = true; e.reloadLeft = 0; e.locked = false; e.recoil = 0; e.mp.init = false; e.mp.w = 0; e.M.rod.visible = false; }
       e.slash.clear();

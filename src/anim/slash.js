@@ -282,9 +282,44 @@ export function createSlash(THREE, opts = {}) {
   STRIKES.push(THRUST, SPIN, OVER); //                                                   4, 5, 6
   STRIKES.push(asCounter(THRUST, { tA: 0.1, tC: 0.06, tF: 0.16, tH: 0.24, tR: 0.3 })); // 7: resposta em estocada
   STRIKES.push(asCounter(OVER, { tA: 0.13, tC: 0.07, tF: 0.16, tH: 0.24, tR: 0.3 })); //   8: resposta em corte alto
+  // v16: MÃOS LIMPAS (espada guardada ou caída). Golpes curtos de mão, mesma linha do tempo dos cortes:
+  //  9 jab (mão esquerda, rápido), 10 cruzado (direita reta com giro do tronco), 11 gancho (de baixo, forte),
+  //  12 cotovelada para trás (guarda atrás), 13 resposta de mão (gancho que joga o guarda)
+  const FIST_GUARD = { shR: [-0.95, 0.35, 0.45], elR: [-2.0, 0], wrR: [0, 0], shL: [-1.15, 0, 0.25], elL: -1.6 };
+  const JAB = {
+    tA: 0.07, tC: 0.05, tF: 0.07, tH: 0.06, tR: 0.14, fist: true,
+    lunge: { peak: 1.3, pre: 0.02, post: 0.4 },
+    wind: mk({ p: [0.02, 0.1, 0], dy: -0.03, st: 0.6, s: [0, 0.1, 0], c: [0, 0.15, 0], ...FIST_GUARD, shL: [-0.7, 0, 0.3], elL: -1.9, ff: 0.05 }),
+    cont: mk({ p: [0.05, -0.2, 0], dy: -0.05, dz: 0.04, st: 1, s: [0.05, -0.2, 0], c: [0.06, -0.3, 0], ...FIST_GUARD, shL: [-1.55, 0, 0.05], elL: -0.05, ff: 0.2 }),
+    fol: mk({ p: [0.05, -0.22, 0], dy: -0.05, dz: 0.04, st: 1, s: [0.05, -0.22, 0], c: [0.06, -0.32, 0], ...FIST_GUARD, shL: [-1.5, 0, 0.05], elL: -0.15, ff: 0.2 }),
+  };
+  const CROSS = {
+    tA: 0.08, tC: 0.06, tF: 0.09, tH: 0.07, tR: 0.16, fist: true,
+    lunge: { peak: 1.8, pre: 0.03, post: 0.45 },
+    wind: mk({ p: [0.03, -0.3, 0], dy: -0.04, st: 0.7, s: [0, -0.25, 0], c: [-0.03, -0.35, 0], shR: [-0.8, 0.45, 0.35], elR: [-2.1, 0], wrR: [0, 0], shL: [-1.2, 0, 0.2], elL: -1.5, ff: 0.08 }),
+    cont: mk({ p: [0.1, 0.35, 0], dy: -0.07, dz: 0.05, st: 1, s: [0.1, 0.35, 0], c: [0.12, 0.45, -0.05], shR: [-1.55, -0.1, -0.05], elR: [-0.06, 0], wrR: [0, 0], shL: [-0.5, 0, 0.35], elL: -1.7, ff: 0.3 }),
+    fol: mk({ p: [0.1, 0.4, 0], dy: -0.08, dz: 0.05, st: 1, s: [0.1, 0.4, 0], c: [0.12, 0.5, -0.05], shR: [-1.5, -0.12, -0.05], elR: [-0.15, 0], wrR: [0, 0], shL: [-0.45, 0, 0.4], elL: -1.7, ff: 0.3 }),
+  };
+  const HOOK = {
+    tA: 0.12, tC: 0.07, tF: 0.12, tH: 0.16, tR: 0.22, fist: true, heavy: true, final: true,
+    lunge: { peak: 2.2, pre: 0.05, post: 0.55 },
+    wind: mk({ p: [0.12, -0.35, 0], dy: -0.14, st: 1, s: [0.12, -0.3, 0], c: [0.16, -0.4, 0], shR: [-0.15, 0.25, 0.35], elR: [-1.7, 0], wrR: [0, 0], shL: [-1.1, 0, 0.2], elL: -1.5, ff: 0.1 }),
+    cont: mk({ p: [-0.04, 0.3, 0], dy: -0.03, dz: 0.05, st: 1, s: [-0.08, 0.3, 0], c: [-0.14, 0.38, 0], shR: [-1.75, 0.1, -0.2], elR: [-1.45, 0], wrR: [0, 0], shL: [-0.4, 0, 0.45], elL: -1.6, ff: 0.3 }),
+    fol: mk({ p: [-0.08, 0.35, 0], dy: 0, dz: 0.05, st: 0.9, s: [-0.12, 0.35, 0], c: [-0.2, 0.42, 0], shR: [-2.3, 0.05, -0.2], elR: [-1.1, 0], wrR: [0, 0], shL: [-0.3, 0, 0.5], elL: -1.5, ff: 0.3 }),
+  };
+  const ELBOW = {
+    tA: 0.08, tC: 0.06, tF: 0.1, tH: 0.1, tR: 0.18, fist: true, back: true,
+    lunge: { peak: 0, pre: 0, post: 0.3 },
+    wind: mk({ p: [0, -0.2, 0], dy: -0.04, st: 0.6, s: [0, -0.2, 0], c: [0, -0.3, 0], shR: [-1.1, 0.3, 0.5], elR: [-2.3, 0], wrR: [0, 0], shL: [-1.1, 0, 0.25], elL: -1.6, ff: 0 }),
+    cont: mk({ p: [0, 0.55, 0], dy: -0.08, st: 1, s: [0.02, 0.6, 0], c: [0.04, 0.8, 0], shR: [0.75, 0.45, -0.35], elR: [-2.4, 0], wrR: [0, 0], shL: [-0.9, 0, 0.4], elL: -1.4, ff: -0.1 }),
+    fol: mk({ p: [0, 0.6, 0], dy: -0.08, st: 1, s: [0.02, 0.65, 0], c: [0.04, 0.9, 0], shR: [0.85, 0.45, -0.35], elR: [-2.4, 0], wrR: [0, 0], shL: [-0.9, 0, 0.4], elL: -1.4, ff: -0.1 }),
+  };
+  STRIKES.push(JAB, CROSS, HOOK, ELBOW); //                                              9, 10, 11, 12
+  STRIKES.push({ ...asCounter(HOOK, { tA: 0.1, tC: 0.06, tF: 0.14, tH: 0.24, tR: 0.3 }), fist: true, heavy: true }); // 13
   STRIKES.forEach(prep);
   // nomes (testes/relatório)
-  const STRIKE_NAMES = ['diagonal', 'revés', 'subida', 'resposta-diagonal', 'estocada', 'giro', 'corte-alto', 'resposta-estocada', 'resposta-alto'];
+  const STRIKE_NAMES = ['diagonal', 'revés', 'subida', 'resposta-diagonal', 'estocada', 'giro', 'corte-alto', 'resposta-estocada', 'resposta-alto',
+    'jab', 'cruzado', 'gancho', 'cotovelada', 'resposta-mão'];
 
   // ---------------- curvas ----------------
   const clamp01 = (x) => (x < 0 ? 0 : x > 1 ? 1 : x);
@@ -439,6 +474,9 @@ export function createSlash(THREE, opts = {}) {
       const c = S.chooser(s, prevPicked);
       if (typeof c === 'number' && c >= 0 && c < STRIKES.length && !STRIKES[c].counter) k = c;
     }
+    // v16: sem espada na mão (S.weapon = 'fist' | 'escada'): no ar/telhado o combo também é de mão (ou o giro da escada)
+    if (S.classic && S.weapon === 'fist') k = s === 0 ? 9 : s === 1 ? 10 : 11;
+    else if (S.classic && S.weapon === 'escada') k = 5;
     prevPicked = k;
     return k;
   }
@@ -511,7 +549,7 @@ export function createSlash(THREE, opts = {}) {
       const s = Math.sin((Math.PI * (tau - st.lungeFrom)) / (st.lungeTo - st.lungeFrom));
       S.lunge = st.lunge.peak * s * s;
     } else S.lunge = 0;
-    S.trail = S.active && tau >= st.trailOn && tau <= st.trailOff;
+    S.trail = S.active && !st.fist && tau >= st.trailOn && tau <= st.trailOff;
     S.tau = tau;
   }
 
@@ -948,7 +986,7 @@ export function createSlash(THREE, opts = {}) {
   }
   // Contra-ataque (resposta): golpe forte e rápido; k = 3 (diagonal, padrão), 7 (estocada) ou 8 (corte alto).
   S.counter = function (dx, dz, dist, k) {
-    dashStrike(k === 7 || k === 8 ? k : 3, dx, dz, dist, 3);
+    dashStrike(k === 7 || k === 8 || k === 13 ? k : 3, dx, dz, dist, 3); // v16: 13 = resposta de mão
   };
   // v8: golpe do combo com deslocamento (afundo = estocada que cobre a distância; corte recuando = dist com
   // direção para trás). Conta como o passo stp do combo (o próximo aperto continua dali).

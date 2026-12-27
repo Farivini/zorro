@@ -14,12 +14,12 @@ A primeira fase é também o primeiro contato com o jogo: ela ensina jogando, se
 5. Dados: embaixo da carroça, três guardas jogam dados em volta de um barril (um deles com escudo). Cair do alto em cima de um derruba de vez. O do escudo segura golpe de frente; o chute arranca o escudo e aí o golpe racha a cabeça.
 6. Barril: na praça o escopeteiro mira no herói, erra, e a bala pega o barril junto dos dois guardas da praça (explodem os dois).
 7. Escopeteiro: esquivar do tiro e alcançá-lo na recarga.
-8. Jaula: o último guarda tem a chave; segurar ação 1,5 s abre a jaula e o carpinteiro foge pela quina do casarão.
+8. Jaula: o último guarda tem a chave e (v16) arranca a espada da mão na primeira vez que ela bate na dele. A espada fica brilhando no chão; até pegar de volta (ação em cima) a luta é de mão limpa, com o barril e a escada que estão junto da jaula. Depois, segurar ação 1,5 s abre a jaula e o carpinteiro foge pela quina do casarão.
 9. Fuga: o sino toca e dois reforços vêm pela estrada até o portão. Ação no feno do portão põe fogo e eles param do lado de fora. Assobio chama o cavalo; a galope, de frente para a cerca, o cavalo pula a cerca e a fase termina (tempo, aparadas e quedas).
 
 Vida: 5 marcas `#` no canto (espada tira 1, bala 2, explosão e fogo 1 ou 2); cada encontro vencido devolve 1. Sem vida as letras do mundo somem uma a uma e ele volta no último ponto de volta (boca da rua, terraço, alto da carroça, praça, jaula) com as 5 marcas; o encontro em curso volta inteiro e os vencidos não voltam. Dificuldade única (normal). Uma seta laranja marca o próximo objetivo (na borda da tela quando ele está fora do quadro). No celular em pé aparece o aviso para deitar o celular e o jogo espera. `?livre=1` abre a cena livre de antes (sem fase, guardas voltando).
 
-Código da fase: `src/level/phase1.js` (roteiro, barricada, carroça, tábua, mesa de dados, jaula, carpinteiro, sino, seta, vida, pontos de volta, câmera lenta do ensino) e `src/level/rope.js` (corda); o combate ganhou encontros (`group`, `hold`, `dormant`, `K.release`, `K.wake`, `K.retry`, `K.halt`), o chute, o escudo, a queda em cima (`K.takedown`) e o tiro com roteiro (`K.scriptShot`).
+Código da fase: `src/level/phase1.js` (roteiro, barricada, carroça, tábua, mesa de dados, jaula, carpinteiro, sino, seta, vida, pontos de volta, câmera lenta do ensino) e `src/level/rope.js` (corda); o combate ganhou encontros (`group`, `hold`, `dormant`, `K.release`, `K.wake`, `K.retry`, `K.halt`), o chute, o escudo, a queda em cima (`K.takedown`), o tiro com roteiro (`K.scriptShot`) e, na v16, a mão limpa (`K.unarmed`, `K.prop`, `K.blind`, guarda `disarm`).
 
 ## Rodar
 
@@ -38,6 +38,7 @@ Na Vercel o projeto é detectado como Vite: build `npm run build`, saída `dist/
 - Telhados: pule perto da beirada para se pendurar; empurre para a parede ou pule para subir, para trás para soltar. Caindo em cima da sela, ele monta direto.
 - Chute (v13, botão `v` ou F): empurra o guarda da frente e ele cambaleia; golpe logo em seguida é um corte de cima que racha a cabeça.
 - Ação (aparece quando tem o que fazer, ou E): montar/descer, corda, soltar (segure), fogo, assobio.
+- Mãos limpas (v16): sem a espada na mão, os mesmos botões viram luta de mão. Golpe sai jab, cruzado e gancho em sequência, ou cotovelada para trás quando o guarda está só atrás. Defender desvia com o braço; defender no tempo e golpe logo depois joga o guarda longe (quem estiver no caminho cai junto). Mão não corta: derruba. Objetos pela ação: barril (enfia na cabeça do guarda mais perto, que anda às cegas uns 4 s e esbarra nos colegas), escada de madeira (pega e o golpe gira acertando todos em volta; ação de novo larga) e ripa da cerca (perto da cerca, vira bastão e quebra no 3º golpe). `?maos=0` desliga (o guarda da chave luta como os outros).
 - Teclado: WASD ou setas, Shift corre, espaço pula, J golpe, K defende, L esquiva, F chuta, E ação, `+`/`-` ou roda do mouse dão zoom.
 - Botão `*`: liga e desliga o brilho das luzes (halo). Botão `♫` (v15): liga e desliga o som.
 
@@ -61,7 +62,7 @@ v15: o contorno escuro saiu (no celular virava uma mancha pontilhada). No lugar,
 
 Som (v15): feito na hora pelo navegador (Web Audio), sem arquivos: vento da lâmina, metal da aparada e da defesa, baque do escudo e do chute, acerto, queda, tiro com eco, explosão, trovão depois do relâmpago, chuva contínua, chiado e estalos do fogo, galope, sino, assobio, corda e jaula. Começa no primeiro toque (regra do navegador). `?som=0` começa mudo.
 
-Parâmetros na URL: `?som=0` começa sem som, `?nitido=0` volta a imagem da v13, `?livre=1` abre a cena livre sem a fase, `?explosoes=0` tira explosões, peças quebrando, escopeta, barris e fogo, `?fogo=0` só o fogo, `?debug=1` deixa `game` no console, `?cortes=0` tira os pedaços e as lascas, `?chuva=0` tira a chuva e o relâmpago, `?raio=0` só o relâmpago, `?fps=1` mostra fps e resolução, `?fx=0` começa sem brilho, `?dpr=1.5` fixa a resolução, `?vib=0` tira a vibração no acerto.
+Parâmetros na URL: `?maos=0` tira a luta de mão e os objetos, `?som=0` começa sem som, `?nitido=0` volta a imagem da v13, `?livre=1` abre a cena livre sem a fase, `?explosoes=0` tira explosões, peças quebrando, escopeta, barris e fogo, `?fogo=0` só o fogo, `?debug=1` deixa `game` no console, `?cortes=0` tira os pedaços e as lascas, `?chuva=0` tira a chuva e o relâmpago, `?raio=0` só o relâmpago, `?fps=1` mostra fps e resolução, `?fx=0` começa sem brilho, `?dpr=1.5` fixa a resolução, `?vib=0` tira a vibração no acerto.
 
 ## Como a imagem é feita
 

@@ -157,7 +157,8 @@ export function buildWorld(ctx) {
   // Os caixotes da casa 1 (caminho para os telhados) continuam estáticos de propósito.
   const props = [];
   const propMade = [];
-  // type: 'fence' | 'crate' | 'barrel' | 'parapet' | 'rail'; mat: 'wood' | 'barrel' | 'adobe'
+  // type: 'fence' | 'crate' | 'barrel' | 'parapet' | 'rail' | v12: 'hay' | 'awning' | 'shed'
+  // mat: 'wood' | 'barrel' | 'adobe' | v12: 'hay' | 'thatch' (palha)
   function prop(type, mat, hp, rot, col) {
     const p = {
       id: props.length, type, mat, hp, hp0: hp, rot: rot || 0, col: col || [0.6, 0.55, 0.48],
@@ -217,6 +218,7 @@ export function buildWorld(ctx) {
     let vo = 0, io = 0;
     for (const p of props) {
       p.i0 = io;
+      p.v0 = vo; // v12: primeiro vértice da peça na malha (fire.js escurece a madeira queimando)
       // caixa orientada da peça (no giro dela): para tiro, raio da explosão e pedaços
       const c = Math.cos(p.rot), s = Math.sin(p.rot);
       let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity, z0 = Infinity, z1 = -Infinity;
@@ -238,6 +240,7 @@ export function buildWorld(ctx) {
         vo += n;
       }
       p.i1 = io;
+      p.v1 = vo;
       const lcx = (x0 + x1) / 2, lcz = (z0 + z1) / 2;
       p.obb = { x: c * lcx + s * lcz, y: (y0 + y1) / 2, z: -s * lcx + c * lcz, hx: (x1 - x0) / 2, hy: (y1 - y0) / 2, hz: (z1 - z0) / 2, c, s };
     }
@@ -925,6 +928,80 @@ export function buildWorld(ctx) {
     im.instanceMatrix.needsUpdate = true;
     if (im.instanceColor) im.instanceColor.needsUpdate = true;
     scene.add(im);
+  }
+
+  // ---------- v12: o que pega fogo além da madeira de antes (fx/fire.js) ----------
+  // Fardos de feno na boca da rua (ligam a cerca ao caixote solto e ao alpendre da casa 3), um alpendre
+  // de palha nas casas 3 e 4 (o beco entre elas é o salto do fogo de um telhado para o outro) e um
+  // telheiro de palha sobre a pilha de caixotes do casarão (junto do terceiro barril de pólvora).
+  // Tudo é peça quebrável (mesma malha do v11): queima, escurece e no fim desaba.
+  // p.burn: { kind: 'hay' | 'thatch', wall?: { x, y, z, nx, ny, nz } } (fire.js; o resto vem do material)
+  {
+    let seed3 = 777;
+    const rnd3 = () => {
+      seed3 = (seed3 + 0x6d2b79f5) | 0;
+      let t = Math.imul(seed3 ^ (seed3 >>> 15), 1 | seed3);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+    const strawM = M('#ffffff', null, 0, { vertexColors: true });
+    const cordM = M('#3b3326');
+    // fardos de feno: caixa de palha com duas cordas escuras (viram traços)
+    const HAY = [[-9.15, 10.85, 0.26], [-11.35, 9.55, 1.4], [-11.35, 7.45, 0]]; // da ponta da cerca ao caixote solto e à quina da casa 3 (em volta da poça)
+    for (const [x, z, r] of HAY) {
+      const pr = prop('hay', 'hay', 0.9, r, [0.62, 0.55, 0.36]);
+      pr.burn = { kind: 'hay' };
+      const g = tint(new THREE.BoxGeometry(1.0, 0.55, 0.62, 3, 2, 2), '#8c7a48', { noise: 0.3, dark: 0.25, y0: -0.275, h: 0.55, rand: rnd3 });
+      pmesh(pr, 'box', g, strawM, x, 0.275, z).rotation.y = r;
+      for (const o of [-0.25, 0.25]) {
+        const c = pmesh(pr, 'trim', new THREE.BoxGeometry(0.05, 0.57, 0.64), cordM, x + Math.cos(r) * o, 0.276, z - Math.sin(r) * o);
+        c.rotation.y = r;
+      }
+      const c = [x, z, 0.62, 0.6];
+      solidCircles.push(c);
+      pr.circles.push(c);
+    }
+    // palha: placa inclinada (alta na parede, baixa na beira), franja de ripas escuras na beira
+    function thatch(pr, L, D, x, y, z, along, slope, parent) {
+      const g = tint(new THREE.BoxGeometry(along === 'x' ? L : D, 0.13, along === 'x' ? D : L, 6, 1, 3), '#7d6c3e', { noise: 0.34, rand: rnd3 });
+      const me = pmesh(pr, 'thatch', g, strawM, x, y, z, parent);
+      if (along === 'z') me.rotation.z = -slope; else me.rotation.x = slope;
+      return me;
+    }
+    // alpendre na fachada (x = X0, olhando +x): z0..z1, altura na parede yw, avanço d
+    function awning(z0, z1, yw, d) {
+      const pr = prop('awning', 'thatch', 3.2, 0, [0.55, 0.49, 0.32]);
+      const slope = 0.22, zc = (z0 + z1) / 2, L = z1 - z0;
+      const yc = yw - Math.sin(slope) * d / 2;
+      pr.burn = { kind: 'thatch', wall: { x: X0 + 0.02, y: yw - 0.35, z: zc, nx: 1, ny: 0, nz: 0 } };
+      thatch(pr, L, d, X0 + d / 2, yc, zc, 'z', slope);
+      // caibros por baixo (escuros) e a beira
+      for (let k = 0; k < 3; k++) {
+        const b = pmesh(pr, 'beam', new THREE.BoxGeometry(d, 0.07, 0.07), darkM, X0 + d / 2, yc - 0.1, z0 + 0.25 + k * (L - 0.5) / 2);
+        b.rotation.z = -slope;
+      }
+      pmesh(pr, 'beam', new THREE.BoxGeometry(0.08, 0.08, L), darkM, X0 + d - 0.05, yw - Math.sin(slope) * d - 0.06, zc);
+      return pr;
+    }
+    awning(3.9, 6.9, 2.32, 1.15); //  casa 3 (terraço a 2,8 m)
+    awning(10.8, 13.2, 2.22, 1.0); // casa 4 (terraço a 2,45 m)
+    // telheiro do casarão: dois postes na frente, palha caindo para a praça (no referencial da casa)
+    {
+      const pr = prop('shed', 'thatch', 3.2, TH, [0.55, 0.49, 0.32]);
+      const s0 = 7.85, s1 = 9.55, t0 = 0.12, t1 = 1.95, yw = 2.55, slope = 0.2;
+      const D = t1 - t0, yc = yw - Math.sin(slope) * D / 2;
+      const mid = P((s0 + s1) / 2, 0.15);
+      pr.burn = { kind: 'thatch', wall: { x: mid.x, y: 1.8, z: mid.z, nx: N.x, ny: 0, nz: N.z } };
+      thatch(pr, s1 - s0, D, (s0 + s1) / 2, yc, (t0 + t1) / 2, 'x', slope, frame);
+      const yf = yw - Math.sin(slope) * D;
+      for (const s of [s0 + 0.12, s1 - 0.12]) {
+        pmesh(pr, 'post', new THREE.BoxGeometry(0.12, yf, 0.12), darkM, s, yf / 2, t1 - 0.12, frame);
+        const w = P(s, t1 - 0.12), c = [w.x, w.z, 0.22, yf];
+        solidCircles.push(c);
+        pr.circles.push(c);
+      }
+      pmesh(pr, 'beam', new THREE.BoxGeometry(s1 - s0, 0.09, 0.09), darkM, (s0 + s1) / 2, yf - 0.02, t1 - 0.12, frame);
+    }
   }
 
   mergeStatic();

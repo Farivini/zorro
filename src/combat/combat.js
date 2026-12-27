@@ -1653,6 +1653,15 @@ export function createCombat(THREE, ctx) {
           if (d < r && d > 1e-4) { e.x = c[0] + (dx / d) * r; e.z = c[1] + (dz / d) * r; }
         }
       }
+      // v12: fogo no chão (guarda vivo não entra)
+      const HZ = K.hazards;
+      if (HZ && e.alive) {
+        for (let k = 0; k < HZ.length; k++) {
+          const c = HZ[k], r = c[2] + 0.3;
+          const dx = e.x - c[0], dz = e.z - c[1], d = Math.hypot(dx, dz);
+          if (d < r && d > 1e-4) { e.x = c[0] + (dx / d) * r; e.z = c[1] + (dz / d) * r; }
+        }
+      }
       if (bounds) { e.x = clamp(e.x, bounds.minx, bounds.maxx); e.z = clamp(e.z, bounds.minz, bounds.maxz); }
     }
   }
@@ -1833,14 +1842,38 @@ export function createCombat(THREE, ctx) {
         continue;
       }
       // cambaleia: reação de golpe forte para longe da explosão, perde a vez de atacar
-      if (bindE === e) releaseBind();
-      if (attacker === e) endAttack(e, 0.6);
-      if (counterE === e) { counterE = null; counterUntil = -1e9; }
-      e.riposteAt = -1;
-      e.flashT = 0.1;
-      e.slash.hitReact(fx, fz, e.face, 1 + k * 1.5, 'alto');
-      e.state = 'hit'; e.t = 0;
+      stagger(e, fx, fz, k);
       ev('explosao', e.i, k);
+    }
+    return n;
+  };
+  function stagger(e, fx, fz, k) {
+    if (bindE === e) releaseBind();
+    if (attacker === e) endAttack(e, 0.6);
+    if (counterE === e) { counterE = null; counterUntil = -1e9; }
+    e.riposteAt = -1;
+    e.flashT = 0.1;
+    e.slash.hitReact(fx, fz, e.face, 1 + k * 1.5, 'alto');
+    e.state = 'hit'; e.t = 0;
+  }
+
+  // v12: fogo. K.hazards = [[x, z, r]] (lista do fx/fire.js, o game liga): os guardas não entram no fogo
+  // (o separate os empurra para fora). K.burnAt(x, z, r, pode): guarda dentro do fogo cambaleia para fora e
+  // perde 1 de vida (pode(e) diz se já passou o intervalo dele).
+  K.hazards = null;
+  K.burnAt = function (x, z, r, can) {
+    let n = 0;
+    for (const e of enemies) {
+      if (!e.alive) continue;
+      const dx = x - e.x, dz = z - e.z, d = Math.hypot(dx, dz);
+      if (d >= r) continue;
+      if (can && !can(e)) continue;
+      n++;
+      e.hp -= 1;
+      ev('queimou', e.i, e.hp);
+      blastFrom.x = x; blastFrom.z = z;
+      if (e.hp <= 0) { killEnemy(e, false, 0, blastFrom); continue; }
+      stagger(e, d > 1e-4 ? dx / d : 0, d > 1e-4 ? dz / d : 1, 0.3);
     }
     return n;
   };

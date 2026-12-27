@@ -445,6 +445,15 @@ export function createBlast(THREE, ctx) {
       for (const g of byRole('knob')) C.push(makeChunk(p, g.clone()));
     } else if (p.type === 'rail') {
       for (const g of byRole('rail')) for (const q of slice(g, p.rot, 2)) C.push(makeChunk(p, q));
+    } else if (p.type === 'hay') {
+      // v12: fardo de feno abre em dois (as cordas vão junto com a metade delas)
+      for (const g of byRole('box')) for (const q of slice(g, p.rot, 2)) C.push(makeChunk(p, q));
+    } else if (p.type === 'awning' || p.type === 'shed') {
+      // v12: a palha cai em 3 placas, os caibros e a beira caem soltos, os postes tombam
+      for (const g of byRole('thatch')) for (const q of slice(g, p.rot, 3)) C.push(makeChunk(p, q));
+      const beams = byRole('beam');
+      if (beams.length) C.push(makeChunk(p, mergeGeos(beams.map((g) => g.clone()))));
+      for (const g of byRole('post')) C.push(makeChunk(p, g.clone(), true));
     }
     p.chunks = C;
     return C;
@@ -816,6 +825,8 @@ export function createBlast(THREE, ctx) {
   };
 
   // marca solta (type 1 cratera, 2 queimado, 3 cratera com tijolo)
+  // v12: fumaça e pó para o fogo (mesmas bolhas e o mesmo teto; kind 1 fumaça, 2 nuvem, 0 pó)
+  B.puff = puff;
   B.addDecal = (pt, n, r, type) => addDecal(pt.x, pt.y, pt.z, n.x, n.y, n.z, r, type || 1);
   B.damageProp = (p, amount, dx, dz, power) => { const r = damageProp(p, amount, dx || 0, dz || 0, power); flushIndex(); return r; };
   B.breakProp = (p, dx, dz, power) => { const r = breakProp(p, dx || 0, dz || 0, power); flushIndex(); return r; };

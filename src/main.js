@@ -50,6 +50,7 @@ const opt = {
   lightning: params.get('raio') !== '0', // ?raio=0 só desliga o relâmpago
   cuts: params.get('cortes') !== '0', // ?cortes=0 tira os pedaços e as lascas dos cortes
   explosions: params.get('explosoes') !== '0', // ?explosoes=0 tira explosões e peças quebrando (v11)
+  fire: params.get('fogo') !== '0', // ?fogo=0 tira o fogo que se espalha (v12)
   onHit: (n, strong) => {
     hud.dummy = n; drawHud();
     $('slash').classList.add('hit');

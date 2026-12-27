@@ -74,7 +74,7 @@ export function createGame(opt) {
     uniform float uHDR; uniform float uGlow;
     uniform float uCell; uniform float uMode; uniform vec2 uUVCells; uniform vec3 uBase; uniform vec3 uEmi;
     uniform float uNoise; uniform float uShadow; uniform float uFill; uniform float uSat;
-    uniform vec4 uHole[4]; uniform float uNH;
+    uniform vec4 uHole[4]; uniform float uNH; uniform float uGlyph;
     varying vec3 vLocal; varying vec3 vNL; varying vec3 vWorld; varying vec3 vNW; varying vec2 vUv;
     varying vec3 vMx; varying vec3 vMy; varying vec3 vMz;
     float hash(vec2 p){ return fract(sin(dot(p, vec2(127.1,311.7))) * 43758.5453); }
@@ -137,6 +137,8 @@ export function createGame(opt) {
       float b = dot(col, vec3(0.3, 0.55, 0.15));
       float cls = clamp(floor(pow(b, 0.8) * uC * 1.1), 0.0, uC - 1.0);
       float gi = cls * uV + floor(hash(id + 7.3) * uV);
+      // v10: letra fixa (a lâmina usa '|': continua um traço em qualquer ângulo, nunca vira outra letra deitada)
+      if(uGlyph > -0.5 && cls > 0.5) gi = uGlyph;
       vec2 q = (cu - 0.5) * 1.08 + 0.5;
       float m = (q.x > 0.0 && q.x < 1.0 && q.y > 0.0 && q.y < 1.0) ? texture2D(uAtlas, vec2((gi + q.x) / uN, q.y)).r : 0.0;
       float mx = max(max(col.r, col.g), max(col.b, 0.0001));
@@ -176,6 +178,7 @@ export function createGame(opt) {
         uSat: { value: o.sat == null ? 0.35 : o.sat },
         uHole: { value: [new THREE.Vector4(), new THREE.Vector4(), new THREE.Vector4(), new THREE.Vector4()] },
         uNH: { value: 0 },
+        uGlyph: { value: o.glyph == null ? -1 : (typeof o.glyph === 'string' ? atlasInfo.named[o.glyph] : o.glyph) },
       }),
       vertexShader: VERT,
       fragmentShader: FRAG,

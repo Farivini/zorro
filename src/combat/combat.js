@@ -168,8 +168,8 @@ export function createCombat(THREE, ctx) {
   const cE = C * 0.75;
   const mk = (key, o) => cache['m:' + key] || (cache['m:' + key] = ctx.mat(o));
   // lâmina no aviso (laranja) e na janela de aparar (quase branca): um material para todos (só um ataca por vez)
-  const warnM = mk('bladeWarn', { cell: 0.05, baseCol: [1.0, 0.6, 0.25], emi: [0.95, 0.42, 0.08], fill: 0.45, glow: 1.2 });
-  const hotM = mk('bladeHot', { cell: 0.05, baseCol: [1.0, 0.9, 0.7], emi: [1.25, 0.95, 0.55], fill: 0.6, glow: 2.0 });
+  const warnM = mk('bladeWarn', { cell: 0.05, baseCol: [1.0, 0.6, 0.25], emi: [0.95, 0.42, 0.08], fill: 0.45, glow: 1.2, glyph: 'bar' });
+  const hotM = mk('bladeHot', { cell: 0.05, baseCol: [1.0, 0.9, 0.7], emi: [1.25, 0.95, 0.55], fill: 0.6, glow: 2.0, glyph: 'bar' });
   // clarão de quem levou golpe (troca o casaco por 0.1 s)
   const flashM = mk('flash', { cell: cE, baseCol: [1.0, 0.75, 0.5], emi: [0.95, 0.6, 0.3], fill: 0.2, double: true });
 

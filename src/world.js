@@ -127,6 +127,9 @@ export function buildWorld(ctx) {
       me.layers.set(layer);
       if (occ && ctx.occLayer != null) me.layers.enable(ctx.occLayer);
       me.matrixAutoUpdate = false;
+      // v14: o chão marcado (transparente só para levar o alfa) vai antes de todo o resto transparente
+      // (sombras redondas dos personagens, poças), senão a ordem por distância apagava as sombras
+      if (mat.transparent && mat.blending === THREE.NoBlending) me.renderOrder = -10;
       scene.add(me);
     }
   }
@@ -898,6 +901,7 @@ export function buildWorld(ctx) {
     const im = new THREE.InstancedMesh(g, gm, want);
     im.layers.set(layer);
     im.frustumCulled = false;
+    im.renderOrder = -10; // v14: chão marcado antes das sombras
     const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler(), v = new THREE.Vector3(), sc = new THREE.Vector3();
     const c = new THREE.Color();
     const base = new THREE.Color('#858569');

@@ -605,6 +605,7 @@ export function createGame(opt) {
   {
     const sg = new THREE.CylinderGeometry(0.024, 0.016, 0.9, 6);
     const sm = new THREE.Mesh(sg, sheathM);
+    sm.userData.noOutline = true; // v14: sem contorno (com ele a bainha fina virava uma bengala escura)
     sm.position.set(-0.025, -0.62, -0.025);
     scab.add(sm);
   }

@@ -1832,6 +1832,7 @@ export function createCombat(THREE, ctx) {
     parryLines();
     heroEnGarde(dt);
     heroInput(input);
+    if (kickPending && HS.action !== 'kick') kickPending = false; // apanhou, esquivou ou defendeu no meio: o chute não sai
     if (kickPending && now - kickT >= P.kickHit) { kickPending = false; if (heroOk) kickLands(); }
     if (HS.hits !== heroHitsSeen) { heroHitsSeen = HS.hits; heroContact(HS.hitKind, HS.hitStep); }
     // resposta acabou (ou foi cancelada) sem acertar: solta o alvo para ele sair do cambaleio

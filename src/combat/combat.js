@@ -129,6 +129,9 @@ export function createCombat(THREE, ctx) {
   const noop = () => {};
   const onHeroHit = ctx.onHeroHit || noop, onEnemyDown = ctx.onEnemyDown || noop, onClash = ctx.onClash || noop;
   const onEvent = ctx.onEvent || null; // opcional (testes): onEvent(nome, dados)
+  // v9: cortes (buracos no corpo, pedaços soltos, lascas de letra); só visual, não muda a luta
+  const cuts = ctx.cuts || null;
+  const frnd = Math.random; //  sorteio só do visual (não gasta o rnd da luta)
   const sRight = ctx.screenRight || { x: Math.SQRT1_2, z: -Math.SQRT1_2 };
   const sUp = ctx.screenUp || { x: -Math.SQRT1_2, z: -Math.SQRT1_2 };
   const worldCircles = ctx.circles || null; // [[x,z,r]] opcional: casas, poço...
@@ -190,6 +193,7 @@ export function createCombat(THREE, ctx) {
     loco.params.hatZeta = 0.7;
     const slash = ctx.createSlash(THREE, {});
     scene.add(rig.root);
+    if (cuts) { cuts.prepare(rig.meshes); rig.cut = { hidden: [] }; }
     let blob = null;
     if (blobGeo) {
       blob = new THREE.Mesh(blobGeo, blobMat);
@@ -569,6 +573,7 @@ export function createCombat(THREE, ctx) {
     e.blockRow++;
     e.riposteAt = -1;
     e.hp -= heavy ? 2 : 1;
+    if (cuts) cutBody(e, kind, heavy, fx, fz, e.hp <= 0);
     burst(px, py, pz, heavy ? 30 : 20, heavy ? 1.3 : 1.0, false);
     e.flashT = 0.1;
     if (attacker === e) endAttack(e, 0.3);
@@ -584,6 +589,49 @@ export function createCombat(THREE, ctx) {
     e.state = 'hit'; e.t = 0;
     ev('acerto', e.i, e.hp);
   }
+  // ---------- v9: o corte tira pedaços ----------
+  // altura (m) e lado do corte de cada golpe do herói: diagonal, de volta, subindo, resposta,
+  // estocada, giro, corte alto, resposta em estocada, resposta em corte alto
+  const CUT_Y = [1.5, 1.12, 1.22, 1.42, 1.32, 1.08, 1.56, 1.32, 1.56];
+  const CUT_SIDE = [0.12, -0.14, 0.06, 0.12, 0, -0.16, 0.05, 0, 0.05];
+  const cutP = new THREE.Vector3();
+  const cutCol = new THREE.Color();
+  function cutBody(e, kind, heavy, fx, fz, dying) {
+    // fx,fz: do guarda para o herói. A lâmina empurra para longe do herói.
+    const y = CUT_Y[kind] == null ? 1.3 : CUT_Y[kind];
+    const sd = CUT_SIDE[kind] || 0;
+    cutP.set(e.x + fx * 0.17 - fz * sd, y + (frnd() - 0.5) * 0.08, e.z + fz * 0.17 + fx * sd);
+    e.root.updateMatrixWorld(true);
+    cuts.wound(e.rig.meshes, cutP, heavy || dying ? 0.15 : 0.105);
+    cuts.partColor(e.rig.coatMat, cutCol);
+    cuts.chip(cutP.x, cutP.y, cutP.z, heavy ? 20 : 13, -fx, -fz, heavy ? 1.25 : 1.0, cutCol, 0.16);
+    const R = e.rig, own = R.cut;
+    const px = -fz, pz = fx; // lado
+    if (heavy && !dying) {
+      // golpe forte: primeiro o chapéu voa; depois o antebraço sem espada
+      if (R.hat && R.hat.visible) {
+        cuts.sever(R.hat, { x: -fx * 1.5 + px * 0.5, y: 3.3, z: -fz * 1.5 + pz * 0.5 }, 11, own);
+      } else if (R.elbowL && R.elbowL.visible) {
+        cuts.sever(R.elbowL, { x: -fx * 1.7 + px * 0.9, y: 2.2, z: -fz * 1.7 + pz * 0.9 }, 9, own);
+        R.elbowL.getWorldPosition(cutP);
+        cuts.chip(cutP.x, cutP.y, cutP.z, 10, -fx, -fz, 0.9, cutCol, 0.15);
+      }
+    }
+  }
+  // queda: a espada cai da mão, o chapéu sai, e no golpe que vira o jogo o braço vai junto
+  function cutDown(e, fx, fz, big) {
+    const R = e.rig, own = R.cut;
+    const px = -fz, pz = fx;
+    e.root.updateMatrixWorld(true);
+    if (R.sword && R.sword.visible) cuts.sever(R.sword, { x: -fx * 1.1 + px * 0.6, y: 1.6, z: -fz * 1.1 + pz * 0.6 }, 7, own);
+    if (R.hat && R.hat.visible) cuts.sever(R.hat, { x: -fx * 1.2 - px * 0.5, y: 3.0, z: -fz * 1.2 - pz * 0.5 }, 10, own);
+    if (big && R.elbowL && R.elbowL.visible) cuts.sever(R.elbowL, { x: -fx * 1.9 + px, y: 2.4, z: -fz * 1.9 + pz }, 10, own);
+    cuts.partColor(R.coatMat, cutCol);
+    cutP.set(e.x + fx * 0.15, 1.3, e.z + fz * 0.15);
+    cuts.wound(R.meshes, cutP, 0.17);
+    cuts.chip(cutP.x, cutP.y, cutP.z, big ? 30 : 22, -fx, -fz, big ? 1.45 : 1.2, cutCol, 0.17);
+  }
+
   const DEATH = ['senta', 'ajoelha', 'gira'];
   function killEnemy(e, counter, variant) {
     const dx = hx - e.x, dz = hz - e.z, d = Math.hypot(dx, dz) || 1, fx = dx / d, fz = dz / d;
@@ -597,6 +645,7 @@ export function createCombat(THREE, ctx) {
     lastDeath = variant;
     e.slash.setStance(0, 0, 0);
     e.slash.down(fx, fz, e.face, variant);
+    if (cuts) cutDown(e, fx, fz, counter || variant === 2);
     if (attacker === e) endAttack(e, 0.6);
     if (counterE === e) { counterE = null; counterUntil = -1e9; }
     K.alive--;
@@ -794,6 +843,7 @@ export function createCombat(THREE, ctx) {
     faceGoal = null;
     endAttack(e, 0.7);
     burst(hx + fx * 0.2, 1.3, hz + fz * 0.2, 18, 1.0, false);
+    if (cuts) { cutCol.setRGB(0.82, 0.82, 0.86); cuts.chip(hx + fx * 0.15, 1.3, hz + fz * 0.15, 7, -fx, -fz, 0.8, cutCol, 0.15); }
     onClash(hx, 1.3, hz, 0.5);
     hitDir.x = fx; hitDir.z = fz;
     onHeroHit(P.heroDmg, hitDir);
@@ -1063,6 +1113,8 @@ export function createCombat(THREE, ctx) {
       const me = list[e.dIdx++];
       me.getWorldPosition(wp);
       me.visible = false;
+      // v9: as letras do corpo caem e ficam no chão
+      if (cuts) { cuts.chipsFromMesh(me, 4, 0.45, null); continue; }
       for (let k = 0; k < 3; k++) {
         spark(wp.x + (rnd() - 0.5) * 0.2, wp.y, wp.z + (rnd() - 0.5) * 0.2, (rnd() - 0.5) * 0.8, 0.5 + rnd() * 0.9, (rnd() - 0.5) * 0.8,
           0.5 + rnd() * 0.5, 0.2 + rnd() * 0.12, col[0], col[1], col[2], LET[(rnd() * LET.length) | 0], -0.04);
@@ -1288,6 +1340,7 @@ export function createCombat(THREE, ctx) {
       e.slash.clear();
       e.root.visible = true;
       for (const me of e.rig.meshes) me.visible = true;
+      if (cuts) cuts.restore(e.rig.cut, e.rig.meshes);
       setFlash(e, false);
       setBlade(e, e.rig.bladeMat);
       if (e.blob) e.blob.visible = true;

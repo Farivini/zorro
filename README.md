@@ -23,7 +23,9 @@ Na Vercel o projeto é detectado como Vite: build `npm run build`, saída `dist/
 
 Clima: chuva em traços de letras, relâmpago de tempos em tempos (a grade enche de letras) e poças com reflexo das luzes e do herói; pisar na poça solta um anel de pontos.
 
-Parâmetros na URL: `?chuva=0` tira a chuva e o relâmpago, `?raio=0` só o relâmpago, `?fps=1` mostra fps e resolução, `?fx=0` começa sem brilho, `?dpr=1.5` fixa a resolução, `?vib=0` tira a vibração no acerto.
+Cortes: a espada tira pedaços dos bonecos. Onde a lâmina passa, as letras do corpo somem (fica o buraco, com a borda clara); golpes fortes soltam o chapéu e o antebraço, e na queda a espada cai da mão. Os pedaços continuam feitos de letras, caem, quicam, rolam e ficam no chão um tempo antes de desmanchar. As lascas voam girando (| / - \\), quicam e ficam no chão como letras do corpo. No boneco de treino o terceiro golpe arranca a cabeça, que volta depois de uns segundos, e os buracos fecham devagar.
+
+Parâmetros na URL: `?cortes=0` tira os pedaços e as lascas, `?chuva=0` tira a chuva e o relâmpago, `?raio=0` só o relâmpago, `?fps=1` mostra fps e resolução, `?fx=0` começa sem brilho, `?dpr=1.5` fixa a resolução, `?vib=0` tira a vibração no acerto.
 
 ## Como a imagem é feita
 
@@ -50,6 +52,7 @@ Parâmetros na URL: `?chuva=0` tira a chuva e o relâmpago, `?raio=0` só o rel�
 - `src/traversal.js`: pulo, pouso nos telhados, agarrar beirada, subir.
 - `src/horse.js`: o cavalo (passo, trote, galope).
 - `src/weather.js`: chuva, relâmpago e poças.
+- `src/fx/cuts.js`: cortes (buracos no corpo, pedaços soltos com física, lascas de letra).
 - `src/combat/combat.js`: guardas, diretor de ataques (um por vez), aparar, esquivar, contra-atacar.
 - `docs/CONTRATO-v5.md`: como as partes da v5 se encaixam.
 - `docs/CONTRATO.md`: convenções do esqueleto e dos módulos de animação.

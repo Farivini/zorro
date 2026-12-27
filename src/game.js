@@ -13,6 +13,7 @@ import { createTraversePose } from './anim/traverse.js';
 import { createHorse } from './horse.js';
 import { createCombat } from './combat/combat.js';
 import { createWeather } from './weather.js';
+import { createCuts } from './fx/cuts.js';
 import { LAYER_ENV, LAYER_OCC } from './ascii/pipeline.js';
 
 // v2: uHDR liga o brilho (bloom) do pós-processamento. Com uHDR = 0 a
@@ -73,13 +74,14 @@ export function createGame(opt) {
     uniform float uHDR; uniform float uGlow;
     uniform float uCell; uniform float uMode; uniform vec2 uUVCells; uniform vec3 uBase; uniform vec3 uEmi;
     uniform float uNoise; uniform float uShadow; uniform float uFill; uniform float uSat;
+    uniform vec4 uHole[4]; uniform float uNH;
     varying vec3 vLocal; varying vec3 vNL; varying vec3 vWorld; varying vec3 vNW; varying vec2 vUv;
     varying vec3 vMx; varying vec3 vMy; varying vec3 vMz;
     float hash(vec2 p){ return fract(sin(dot(p, vec2(127.1,311.7))) * 43758.5453); }
     void main(){
       vec3 nW = normalize(vNW);
       if(!gl_FrontFacing) nW = -nW;
-      vec2 g; vec3 P = vWorld;
+      vec2 g; vec3 P = vWorld; vec3 cLoc = vLocal;
       if(uMode < 0.5){
         vec3 n = vNL; vec3 a = abs(n);
         vec3 c;
@@ -92,6 +94,7 @@ export function createGame(opt) {
         vec2 d = (floor(g) + 0.5 - g) * uCell;
         vec3 dl = ax * d.x + ay * d.y;
         P = vWorld + vMx * dl.x + vMy * dl.y + vMz * dl.z;
+        cLoc = vLocal + dl;
       } else {
         g = vUv * uUVCells;
       }
@@ -115,6 +118,22 @@ export function createGame(opt) {
       }
       float nz = 1.0 + (hash(id + floor(vLocal.xz * 0.0)) - 0.5) * uNoise;
       vec3 col = light * uBase * nz + uEmi;
+      // v9: buracos do corte (espaço local da malha, por célula). Na beirada, letras claras e cheias:
+      // é a borda viva do corte, para o buraco ler mesmo num corpo escuro
+      float cutK = 0.0;
+      if(uNH > 0.5){
+        float dmin = 9.0;
+        for(int i = 0; i < 4; i++){
+          if(float(i) >= uNH) break;
+          float dd = length(cLoc - uHole[i].xyz) / uHole[i].w;
+          if(dd < 1.0){
+            float rag = hash(id + 3.1 + float(i));
+            if(dd < 0.6 || rag > (dd - 0.6) / 0.4) cutK = 1.0;
+          }
+          dmin = min(dmin, dd);
+        }
+        if(cutK < 0.5 && dmin < 1.35) col = col * 1.2 + vec3(0.3, 0.29, 0.27) * (1.0 - smoothstep(0.85, 1.35, dmin));
+      }
       float b = dot(col, vec3(0.3, 0.55, 0.15));
       float cls = clamp(floor(pow(b, 0.8) * uC * 1.1), 0.0, uC - 1.0);
       float gi = cls * uV + floor(hash(id + 7.3) * uV);
@@ -127,6 +146,12 @@ export function createGame(opt) {
       gc = max(mix(vec3(gl), gc, uSat), 0.0);
       vec3 fill = uBg + max(mix(vec3(b), col, uSat), 0.0) * uFill;
       vec3 outc = mix(fill, gc, m);
+      // v9: ferida (buraco do corte): a célula inteira perde a letra, borda rasgada;
+      // lá dentro sobra uma ou outra letra apagada
+      if(cutK > 0.5){
+        float keep = step(0.84, hash(id + 9.7));
+        outc = mix(uBg * 0.6, gc * 0.32, m * keep);
+      }
       float fd = length(P.xz - uFocus.xz);
       float fade = 1.0 - smoothstep(uFade.x, uFade.y, fd);
       vec3 fc = mix(uBg, outc, fade);
@@ -149,6 +174,8 @@ export function createGame(opt) {
         uFill: { value: o.fill == null ? 0.07 : o.fill },
         uGlow: { value: o.glow || 0 },
         uSat: { value: o.sat == null ? 0.35 : o.sat },
+        uHole: { value: [new THREE.Vector4(), new THREE.Vector4(), new THREE.Vector4(), new THREE.Vector4()] },
+        uNH: { value: 0 },
       }),
       vertexShader: VERT,
       fragmentShader: FRAG,
@@ -205,8 +232,10 @@ export function createGame(opt) {
   const cross = mesh(new THREE.CylinderGeometry(0.05, 0.05, 1.2, 8), dummyMats[0], 0, 1.45, 0, dummy);
   cross.rotation.z = Math.PI / 2;
   mesh(new THREE.CylinderGeometry(0.27, 0.24, 0.8, 14), dummyMats[1], 0, 1.15, 0, dummy);
-  mesh(new THREE.SphereGeometry(0.2, 14, 10), dummyMats[1], 0, 1.78, 0, dummy);
-  const dummyState = { ax: 0, az: 0, vx: 0, vz: 0, flash: 0, hits: 0 };
+  const dummyHead = mesh(new THREE.SphereGeometry(0.2, 14, 10), dummyMats[1], 0, 1.78, 0, dummy);
+  const dummyMeshes = dummy.children.slice();
+  // v9: cortes no boneco (buracos fecham devagar; a cabeça volta)
+  const dummyState = { ax: 0, az: 0, vx: 0, vz: 0, flash: 0, hits: 0, lastHit: -10, headOff: -1, cut: {} };
 
   // ---------- o mascarado (esqueleto + animação) ----------
   const C = 0.095; // tamanho da letra no personagem
@@ -387,6 +416,16 @@ export function createGame(opt) {
   }
   const GL = atlasInfo.named;
 
+  // ---------- v9: cortes (feridas, pedaços soltos, lascas de letra) ----------
+  const BODYG = [];
+  for (let c = 4; c < atlasInfo.classes; c++) for (let v = 0; v < atlasInfo.variants; v++) BODYG.push(c * atlasInfo.variants + v);
+  const cuts = createCuts(THREE, {
+    scene, points: pMat, GL, glyphs: BODYG,
+    groundY: (x, z, maxY) => trav.groundY(x, z, maxY),
+  });
+  if (opt.cuts === false) cuts.params.maxPieces = 0;
+  cuts.prepare(dummy);
+
   // ---------- v5: guardas da vila (combate) ----------
   // o herói começa na praça: só os pontos longe dele viram guardas (eles acordam quando ele chega perto)
   const START = world.spawn ? { x: world.spawn.x, z: world.spawn.z } : { x: 1.6, z: 3.2 };
@@ -395,7 +434,7 @@ export function createGame(opt) {
   const combat = createCombat(THREE, {
     scene, mat, C, createRig, createLocomotion, createSlash,
     hero: { rig, slash: slashA, getPos: () => ({ x: state.x, z: state.z }), getFace: () => state.face },
-    spawns: enemySpawns, emit, glyphs: GL,
+    spawns: enemySpawns, emit, glyphs: GL, cuts: opt.cuts === false ? null : cuts,
     screenRight, screenUp, circles: world.circles, bounds: world.bounds, envLayer: LAYER_ENV,
     params: { aggro: 6.5 },
     onHeroHit(dmg, from) {
@@ -710,6 +749,20 @@ export function createGame(opt) {
     dummy.rotation.x = dummyState.ax;
     dummy.rotation.z = dummyState.az;
     dummyState.flash = Math.max(0, dummyState.flash - dt * 3);
+    // v9: buracos do boneco fecham devagar; a cabeça volta letra por letra
+    if (time - dummyState.lastHit > 2.5) cuts.heal(dummyMeshes, dt, 0.045);
+    if (dummyState.headOff > 0 && time - dummyState.headOff > 4.0) {
+      dummyState.headOff = -1;
+      dummyHead.userData.holes.length = 0;
+      cuts.restore(dummyState.cut, null);
+      dummy.updateMatrixWorld(true);
+      dummyHead.getWorldPosition(cutAt);
+      for (let k = 0; k < 12; k++) {
+        const a = Math.random() * Math.PI * 2;
+        emit({ x: cutAt.x + Math.cos(a) * 0.35, y: cutAt.y + (Math.random() - 0.5) * 0.4, z: cutAt.z + Math.sin(a) * 0.35,
+          vx: -Math.cos(a) * 0.6, vy: 0, vz: -Math.sin(a) * 0.6, max: 0.5, size: 0.2, r: 0.75, gr: 0.75, b: 0.72, glyph: GL.dot, grav: 0 });
+      }
+    }
     dummyMats.forEach((m) => m.uniforms.uEmi.value.set(WARM.r, WARM.g, WARM.b).multiplyScalar(dummyState.flash * 0.7));
 
     // capa: vento suave + rajadas
@@ -735,6 +788,7 @@ export function createGame(opt) {
     flashLight.intensity = state.flash * 14;
 
     updateParts(dt);
+    cuts.update(adt);
 
     // camera segue o heroi, com abertura inicial (perto -> longe)
     if (started) state.intro = Math.min(1, state.intro + dt / 3.2);
@@ -815,6 +869,8 @@ export function createGame(opt) {
     }
   }
 
+  const cutAt = new V3();
+  const DUMMY_COL = new THREE.Color(0.78, 0.74, 0.66);
   function checkHit(combo) {
     const dx = DUMMY.x - state.x, dz = DUMMY.z - state.z;
     const d = Math.hypot(dx, dz);
@@ -823,6 +879,22 @@ export function createGame(opt) {
     const strong = combo === 2;
     if (d < 2.3 && dot > 0.3) {
       const hit = new V3(DUMMY.x - dx / d * 0.25, 1.2, DUMMY.z - dz / d * 0.25);
+      // v9: o corte tira um pedaço do boneco onde a lâmina passou (alto, no meio, ou de baixo para cima)
+      if (opt.cuts !== false) {
+        const hy = combo === 0 ? 1.42 : combo === 1 ? 1.06 : 1.26;
+        const side = combo === 1 ? -0.12 : 0.1;
+        cutAt.set(DUMMY.x - dx / d * 0.26 + (dz / d) * side, hy, DUMMY.z - dz / d * 0.26 - (dx / d) * side);
+        dummy.updateMatrixWorld(true);
+        cuts.wound(dummyMeshes, cutAt, strong ? 0.17 : 0.115);
+        cuts.chip(cutAt.x, cutAt.y, cutAt.z, strong ? 24 : 14, dx / d, dz / d, strong ? 1.35 : 1.0, DUMMY_COL, 0.16);
+        if (strong && dummyHead.visible) {
+          // golpe final: a cabeça do boneco voa, quica e rola (volta depois)
+          cuts.sever(dummyHead, { x: (dx / d) * 2.0 + (dz / d) * 0.6, y: 3.6, z: (dz / d) * 2.0 - (dx / d) * 0.6 }, 9, dummyState.cut);
+          cuts.chip(DUMMY.x, 1.62, DUMMY.z, 10, dx / d, dz / d, 0.8, DUMMY_COL, 0.19);
+          dummyState.headOff = time;
+        }
+        dummyState.lastHit = time;
+      }
       sparkBurst(hit, strong ? 40 : 24, strong ? 1.4 : 1.05);
       state.flash = strong ? 1.3 : 1;
       state.flashPos.copy(hit);
@@ -891,6 +963,6 @@ export function createGame(opt) {
     get fight() { return { ...fightStats, alive: combat.alive, engaged: combat.engaged, counterOpen: combat.counterOpen }; },
     // v8: postura da defesa (0..1), guarda quebrada e choque de espadas (apertar golpe rápido)
     get duel() { return { posture: combat.heroPosture == null ? 1 : combat.heroPosture, broken: !!combat.heroBroken, bind: !!combat.bindActive, engaged: !!combat.engaged }; },
-    _debug: { hero, dummy, rig, loco, slash: slashA, trav, horse, combat, travPose, weather },
+    _debug: { cuts, hero, dummy, rig, loco, slash: slashA, trav, horse, combat, travPose, weather },
   };
 }

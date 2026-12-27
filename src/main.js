@@ -48,6 +48,7 @@ const opt = {
   hdr: false,
   rain: params.get('chuva') !== '0', // ?chuva=0 desliga chuva e relâmpago
   lightning: params.get('raio') !== '0', // ?raio=0 só desliga o relâmpago
+  cuts: params.get('cortes') !== '0', // ?cortes=0 tira os pedaços e as lascas dos cortes
   onHit: (n, strong) => {
     hud.dummy = n; drawHud();
     $('slash').classList.add('hit');

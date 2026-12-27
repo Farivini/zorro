@@ -594,7 +594,8 @@ export function createBlast(THREE, ctx) {
     for (let i = 0; i < props.length; i++) {
       const p = props[i];
       if (p.broken) continue;
-      if (rayObb(ox, oy, oz, dx, dy, dz, p.obb) && bt < best) { best = bt; kind = p.mat === 'barrel' ? 'wood' : p.mat; prop = p; nx = bnx; ny = bny; nz = bnz; }
+      // empate com a parede de colisão da própria peça (mesma face): vale a peça
+      if (rayObb(ox, oy, oz, dx, dy, dz, p.obb) && bt <= best + 1e-4) { best = Math.min(bt, best); kind = p.mat === 'barrel' ? 'wood' : p.mat; prop = p; nx = bnx; ny = bny; nz = bnz; }
     }
     if (!kind) return null;
     HIT.dist = best; HIT.kind = kind; HIT.prop = prop;

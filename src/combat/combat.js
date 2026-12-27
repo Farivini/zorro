@@ -618,7 +618,8 @@ export function createCombat(THREE, ctx) {
         onClash(px, py + 0.15, pz, 0.25, -fx, -fz, null);
         ev('inimigo-defende', e.i);
         // troca de golpes: defendeu e responde logo (aviso curto)
-        if (!e.musket && !attacker && !bindE && rnd() < e.T.riposte) e.riposteAt = now + 0.22;
+        // (não responde enquanto o escopeteiro mira: um ataque por vez)
+        if (!e.musket && !attacker && !bindE && rnd() < e.T.riposte && !musketE) e.riposteAt = now + 0.22;
         return;
       }
     }
@@ -968,7 +969,7 @@ export function createCombat(THREE, ctx) {
         if (dh > P.near + 1.5) { e.state = 'approach'; e.t = 0; walk = true; break; }
         // resposta depois de defender o herói (troca de golpes)
         if (e.riposteAt >= 0) {
-          if (now >= e.riposteAt && !attacker && !bindE && heroOk) { e.riposteAt = -1; beginAttack(e, 'alto', P.riposteWarn); ev('resposta', e.i); break; }
+          if (now >= e.riposteAt && !attacker && !bindE && !musketE && heroOk) { e.riposteAt = -1; beginAttack(e, 'alto', P.riposteWarn); ev('resposta', e.i); break; }
           if (now > e.riposteAt + 0.6) e.riposteAt = -1;
         }
         // cauteloso: herói encostou -> recua para a medida

@@ -636,6 +636,7 @@ export function createCombat(THREE, ctx) {
       counterTarget = null;
       if (e && e.alive && distHero(e) <= 2.7) {
         if (st.fist) { throwEnemy(e); return; }
+        if (K.unarmed && K.prop && K.onPropHit) K.onPropHit(K.prop, e.i); // v16: resposta com a ripa também gasta a ripa
         killEnemy(e, true, kind === 7 ? 1 : kind === 8 ? 0 : 2); return;
       }
     }

@@ -16,6 +16,7 @@ import { createWeather } from './weather.js';
 import { createCuts } from './fx/cuts.js';
 import { createBlast } from './fx/blast.js';
 import { createKegs } from './fx/kegs.js';
+import { createFire } from './fx/fire.js';
 import { LAYER_ENV, LAYER_OCC } from './ascii/pipeline.js';
 
 // v2: uHDR liga o brilho (bloom) do pós-processamento. Com uHDR = 0 a
@@ -37,7 +38,7 @@ export function createGame(opt) {
   const MOON = new THREE.Color(0.72, 0.8, 1.0);
 
   // ---------- uniforms globais ----------
-  const NL = 10;
+  const NL = 12; // v12: 9 do cenário + 2 do fogo + 1 da faísca/explosão
   const G = {
     uAtlas: { value: atlas },
     uN: { value: N },
@@ -211,7 +212,7 @@ export function createGame(opt) {
 
   const lights = []; // {pos, r, k, flick, seed, pl}
   function addLight(x, y, z, r, k, flick, color) {
-    if (lights.length >= NL - 1) return null; // último slot fica para a faísca
+    if (lights.length >= NL - 3) return null; // v12: os dois antes do último são do fogo; o último fica para a faísca
     const pl = new THREE.PointLight(color || '#ff9a40', k * 16, r * 1.5, 1.5);
     pl.position.set(x, y, z);
     pl.layers.set(LAYER_ENV);
@@ -532,7 +533,29 @@ export function createGame(opt) {
     combat.blast(info.x, info.z, info.radius, info.power);
     if (info.hero) combat.heroBlast(info.hero.k, info.hero.dx, info.hero.dz);
     kegs.blastAt(info);
+    fire.onBlast(info);
   };
+  // ---------- v12: fogo que se espalha (fx/fire.js) ----------
+  const FIRE_COL = new THREE.Color(1.0, 0.7, 0.36);
+  const fireLights = [0, 1].map(() => {
+    const pl = new THREE.PointLight('#ffb060', 0, 8, 1.5);
+    pl.layers.set(LAYER_ENV);
+    scene.add(pl);
+    return pl;
+  });
+  const fire = createFire(THREE, {
+    scene, world, blast, kegs, emit, GL, envLayer: LAYER_ENV,
+    groundY: (x, z, maxY) => trav.groundY(x, z, maxY),
+    right: screenRight, toCam: new V3(1, 0, 1).normalize(),
+    rain: () => (weather.enabled ? 1 : 0),
+    hero: () => hero.position,
+    onHeroBurn: (k, dx, dz) => combat.heroBlast(k, dx, dz),
+    onGuardBurn: (x, z, r) => combat.burnAt(x, z, r, fire.guardCD),
+    enabled: opt.fire !== false && opt.explosions !== false,
+    onEvent: opt.onFire || null,
+  });
+  combat.hazards = fire.enabled ? fire.hazards : null;
+  blast.onBreak = (p) => fire.onBreak(p);
   combat.onStrike = (x, z, face, reach) => kegs.strike(x, z, face, reach);
   combat.onReset = () => kegs.reset();
   // raio do tiro: cenário (blast) + barris; o resultado é copiado (os dois devolvem objetos reaproveitados)
@@ -918,6 +941,15 @@ export function createGame(opt) {
         L.pl.intensity = L.base * f;
       }
     }
+    // v12: as duas luzes do fogo (slots antes da faísca)
+    for (let i = 0; i < 2; i++) {
+      const FL = fire.lights[i], j = NL - 3 + i, on = FL.k > 0.01;
+      G.uL.value[j].set(FL.x, on ? FL.y : -100, FL.z, FL.r);
+      G.uLC.value[j].set(FIRE_COL.r, FIRE_COL.g, FIRE_COL.b).multiplyScalar(on ? FL.k * 0.9 : 0);
+      fireLights[i].position.set(FL.x, FL.y, FL.z);
+      fireLights[i].distance = FL.r * 1.4;
+      fireLights[i].intensity = on ? FL.k * 6.5 : 0;
+    }
     state.flash = Math.max(0, state.flash - dt * 5);
     const BL = blast.light;
     if (BL.k > 0.01 && BL.k >= state.flash) {
@@ -942,6 +974,7 @@ export function createGame(opt) {
     debris.update(adt);
     blast.update(dt, adt);
     kegs.update(dt);
+    fire.update(dt);
     frameInfo.blast = blast.frame;
 
     // camera segue o heroi, com abertura inicial (perto -> longe)
@@ -1124,8 +1157,9 @@ export function createGame(opt) {
     get duel() { return { posture: combat.heroPosture == null ? 1 : combat.heroPosture, broken: !!combat.heroBroken, bind: !!combat.bindActive, engaged: !!combat.engaged }; },
     // v11: estragos e explosões (API em fx/blast.js)
     blast,
-    resetDamage() { blast.reset(); kegs.reset(); },
+    resetDamage() { blast.reset(); kegs.reset(); fire.reset(); },
     kegs,
-    _debug: { parts, cuts, hero, dummy, rig, loco, slash: slashA, trav, horse, combat, travPose, weather, blast, debris, world, kegs },
+    fire, // v12: fogo que se espalha (API em fx/fire.js)
+    _debug: { parts, cuts, hero, dummy, rig, loco, slash: slashA, trav, horse, combat, travPose, weather, blast, debris, world, kegs, fire },
   };
 }

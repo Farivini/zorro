@@ -57,6 +57,7 @@ export function createGame(opt) {
     uBg: { value: new V3(BG.r, BG.g, BG.b) },
     uTime: { value: 0 },
     uHDR: { value: opt.hdr ? 1 : 0 },
+    uCellK: { value: 1 }, // v14: letras dos personagens crescem em tela pequena (1 = tamanho de sempre)
   };
 
   const VERT = `
@@ -76,7 +77,7 @@ export function createGame(opt) {
     uniform vec3 uMoonDir; uniform vec3 uMoonCol; uniform vec3 uAmb;
     uniform vec4 uL[${NL}]; uniform vec3 uLC[${NL}];
     uniform vec3 uHero; uniform vec3 uFocus; uniform vec2 uFade; uniform vec3 uBg; uniform float uTime;
-    uniform float uHDR; uniform float uGlow;
+    uniform float uHDR; uniform float uGlow; uniform float uCellK;
     uniform float uCell; uniform float uMode; uniform vec2 uUVCells; uniform vec3 uBase; uniform vec3 uEmi;
     uniform float uNoise; uniform float uShadow; uniform float uFill; uniform float uSat;
     uniform vec4 uHole[4]; uniform float uNH; uniform float uGlyph;
@@ -95,13 +96,14 @@ export function createGame(opt) {
         if(a.x > a.y && a.x > a.z){ p = vec2(-vLocal.z * sign(n.x), vLocal.y); ax = vec3(0.0,0.0,-sign(n.x)); ay = vec3(0.0,1.0,0.0); }
         else if(a.y > a.z){ p = vec2(vLocal.x, -vLocal.z * sign(n.y)); ax = vec3(1.0,0.0,0.0); ay = vec3(0.0,0.0,-sign(n.y)); }
         else { p = vec2(vLocal.x * sign(n.z), vLocal.y); ax = vec3(sign(n.z),0.0,0.0); ay = vec3(0.0,1.0,0.0); }
-        g = p / uCell;
-        vec2 d = (floor(g) + 0.5 - g) * uCell;
+        float cell = uCell * uCellK;
+        g = p / cell;
+        vec2 d = (floor(g) + 0.5 - g) * cell;
         vec3 dl = ax * d.x + ay * d.y;
         P = vWorld + vMx * dl.x + vMy * dl.y + vMz * dl.z;
         cLoc = vLocal + dl;
       } else {
-        g = vUv * uUVCells;
+        g = vUv * uUVCells / uCellK;
       }
       vec2 id = floor(g);
       vec2 cu = fract(g);
@@ -603,6 +605,7 @@ export function createGame(opt) {
   {
     const sg = new THREE.CylinderGeometry(0.024, 0.016, 0.9, 6);
     const sm = new THREE.Mesh(sg, sheathM);
+    sm.userData.noOutline = true; // v14: sem contorno (com ele a bainha fina virava uma bengala escura)
     sm.position.set(-0.025, -0.62, -0.025);
     scab.add(sm);
   }
@@ -685,7 +688,9 @@ export function createGame(opt) {
   const deadzone = opt.deadzone === undefined ? [1.0, 1.2] : opt.deadzone;
   function applyCamera() {
     const aspect = viewW / viewH;
-    const base = aspect < 1 ? 10.5 : 8.5; // altura visivel em metros no zoom 1
+    let base = aspect < 1 ? 10.5 : 8.5; // altura visivel em metros no zoom 1
+    // v14: celular deitado (tela baixa): câmera mais perto, para herói e guardas não virarem chuvisco
+    if (opt.legible !== false && aspect >= 1 && viewH < 620) base = Math.max(6.2, Math.min(8.5, 6.2 + (viewH - 412) * (2.3 / 208)));
     let hgt = base / state.zoom;
     if (aspect < 1) hgt = Math.max(hgt, (5.8 / state.zoom) / aspect);
     const wid = hgt * aspect;
@@ -699,6 +704,8 @@ export function createGame(opt) {
     cam.position.x += sx; cam.position.z += sz;
     cam.lookAt(camTarget.x + sx, camTarget.y, camTarget.z + sz);
     pMat.uniforms.uPx.value = (viewH * (opt.pixelRatio || 1)) / hgt;
+    // v14: letra do herói (0,095 m) com pelo menos ~7 px CSS; os outros personagens crescem na mesma proporção
+    G.uCellK.value = opt.legible === false ? 1 : Math.min(1.45, Math.max(1, 7 / (C * (viewH / hgt))));
     state.worldPerPx = hgt / (viewH * (opt.pixelRatio || 1));
     if (snapMode) {
       // prende a câmera ao pixel: a origem do mundo cai num pixel inteiro da tela
@@ -1259,6 +1266,8 @@ export function createGame(opt) {
     flash: 0,
     blast: null, // v11: clarão local da explosão para o pipeline
     fade: 0, //    v13: 0..1 letras sumindo (derrota na fase)
+    get dpr() { return opt.pixelRatio || 1; }, // v14: menor letra do cenário em px CSS
+    get outlineK() { return G.uCellK.value; },
     get worldPerPx() { return state.worldPerPx || 0.02; },
     bg: { r: BG.r, g: BG.g, b: BG.b },
     bgLinear: { r: Math.pow(BG.r, 2.2), g: Math.pow(BG.g, 2.2), b: Math.pow(BG.b, 2.2) },

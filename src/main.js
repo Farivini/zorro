@@ -52,6 +52,7 @@ const opt = {
   explosions: params.get('explosoes') !== '0', // ?explosoes=0 tira explosões e peças quebrando (v11)
   fire: params.get('fogo') !== '0', // ?fogo=0 tira o fogo que se espalha (v12)
   phase: params.get('livre') !== '1', // v13: fase 1 (A praça); ?livre=1 volta à cena livre de antes
+  legible: params.get('nitido') !== '0', // v14: letras maiores no celular, chão calmo e contorno; ?nitido=0 desliga
   onHit: (n, strong) => {
     hud.dummy = n; drawHud();
     $('slash').classList.add('hit');
@@ -73,7 +74,8 @@ opt.onHeroHit = (f) => { hud.taken = f.taken; drawHud(); vib(40); };
 opt.onClash = (s) => vib(10 + 30 * s);
 const game = createGame(opt);
 if (params.get('debug') === '1') window.game = game; // v11: ?debug=1 deixa o jogo no console (game.blast.explode...)
-const pipe = createAsciiPipeline(THREE, renderer, game.atlas);
+// v14: ?nitido=0 volta a imagem de antes (letra pequena, chão cheio, sem contorno) para comparar
+const pipe = createAsciiPipeline(THREE, renderer, game.atlas, opt.legible === false ? { minCellCss: 0, ground: 0, outline: 0 } : {});
 const GLOW = pipe.params.glow;
 function setFx(on) {
   fxOn = on;

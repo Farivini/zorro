@@ -13,6 +13,7 @@
 export const LAYER_ENV = 1;
 export const LAYER_FRONT = 0;
 export const LAYER_OCC = 2; // cenário com altura: entra na profundidade (esconde o herói atrás de paredes)
+export const LAYER_OUT = 3; // v14: personagens ganham um contorno escuro (casca um pouco maior, atrás das letras)
 
 const QUAD_VERT = `
   varying vec2 vUv;
@@ -47,6 +48,7 @@ const ASCII_FRAG = `
   uniform float uAlign; uniform vec2 uId0; uniform vec2 uLowN; uniform vec2 uX0;
   uniform vec4 uBlast; // v11: clarão local da explosão (centro na tela em px, raio em px, força)
   uniform float uOut; //  v13: 0..1 as letras somem uma a uma (derrota na fase)
+  uniform float uGround; // v14: 1 = chão mais calmo, 0 = como antes
   float hash(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
   // prende a amostra dentro da área desenhada (fora dela a textura tem sobra preta, que virava uma coluna de | na borda)
   vec3 lowAt(vec2 uv){ uv = clamp(uv, uLowTexel, 1.0 - uLowTexel); return pow(max(texture2D(uLow, uv * uLowScale).rgb, vec3(0.0)), vec3(0.4545)); }
@@ -79,11 +81,16 @@ const ASCII_FRAG = `
     float slot = cls * uV + floor(h * uV);
     float e = length(vec2(lx, ly));
     // v7: poça marca a textura com alfa 0,5: vira letras de onda, mais cheia e com a cor do reflexo
-    float wet = 1.0 - smoothstep(0.6, 0.9, texture2D(uLow, clamp(uv, uLowTexel, 1.0 - uLowTexel) * uLowScale).a);
-    bool edge = e > uEdge && cls > 1.0 && wet < 0.5;
+    // v14: alfa 0,8 marca o chão (grama, pátio, rua): menos letras no escuro, mais apagadas e sem bordas
+    float aLow = texture2D(uLow, clamp(uv, uLowTexel, 1.0 - uLowTexel) * uLowScale).a;
+    float wet = 1.0 - smoothstep(0.55, 0.7, aLow);
+    float gnd = (1.0 - smoothstep(0.86, 0.96, aLow)) * (1.0 - wet) * uGround;
+    bool edge = e > uEdge * (1.0 + 1.6 * gnd) && cls > 1.0 && wet < 0.5;
     // v6: a luz decide a densidade. No escuro sobram poucas letras (espalhadas, sempre as mesmas
     // no mundo, então não piscam ao andar); na luz a grade fica cheia. Bordas resistem mais.
     float keep = mix(mix(uDens.x, 1.0, fb), 1.0, smoothstep(uDens.y, uDens.z, b)) + (edge ? 0.35 : 0.0) + wet * 0.3;
+    // chão: no escuro sobra uma letra em cada três (o que é luz de lampião continua cheio)
+    keep *= mix(1.0, mix(0.3, 1.0, smoothstep(0.6, 0.95, b)), gnd);
     bool show = hash(id - uShift + vec2(31.7, 11.3)) < keep && hash(id - uShift + vec2(7.3, 51.1)) >= uOut;
     if (wet > 0.5 && cls > 0.0) slot = hash(id - uShift + 3.3) > 0.72 ? uWater.y : uWater.x;
     else if (edge) {
@@ -96,7 +103,7 @@ const ASCII_FRAG = `
     float m = 0.0;
     if (show && q.x > 0.0 && q.x < 1.0 && q.y > 0.0 && q.y < 1.0) m = texture2D(uAtlas, vec2((slot + q.x) / uN, q.y)).r;
     float mx = max(max(col.r, col.g), max(col.b, 1e-4));
-    vec3 gc = (col / mx) * mix(0.32, 1.25, b);
+    vec3 gc = (col / mx) * mix(0.32, 1.25, b) * (1.0 - 0.3 * gnd * (1.0 - smoothstep(0.6, 0.95, b)));
     // mundo apagado: tira a cor (o que é muito claro, como lampião e janela, guarda um pouco do calor)
     float sat = mix(mix(uSat, uSatHi, smoothstep(0.65, 1.0, b)), 0.95, wet);
     gc = mix(vec3(lum(gc)), gc, sat);
@@ -122,6 +129,9 @@ export function createAsciiPipeline(THREE, renderer, atlas, opts = {}) {
     glow: 0.7, edge: 0.16, gain: 1.45, fill: 0.2, vignette: 0.2,
     // v6: saturação do mundo (escuro e médio / muito claro) e densidade das letras pela luz
     sat: 0.32, satHi: 0.55, densMin: 0.1, dens0: 0.18, dens1: 0.8,
+    // v14: legibilidade no celular. minCellCss = menor letra do cenário em px CSS (antes caía para 3 a 4 px);
+    // ground = chão calmo; outline = largura do contorno escuro dos personagens (m), 0 desliga
+    minCellCss: 7, ground: 1, outline: 0.028,
     ...opts,
   };
   const bg = new THREE.Color(0, 0, 0);
@@ -150,7 +160,7 @@ export function createAsciiPipeline(THREE, renderer, atlas, opts = {}) {
       uFill: { value: P.fill }, uVignette: { value: P.vignette },
       uWater: { value: new THREE.Vector2(atlas.named.tilde, atlas.named.eq) },
       uSat: { value: P.sat }, uSatHi: { value: P.satHi }, uDens: { value: new THREE.Vector3(P.densMin, P.dens0, P.dens1) },
-      uBlast: { value: new THREE.Vector4(0, 0, 1, 0) }, uOut: { value: 0 },
+      uBlast: { value: new THREE.Vector4(0, 0, 1, 0) }, uOut: { value: 0 }, uGround: { value: P.ground },
       uAlign: { value: P.align ? 1 : 0 }, uId0: { value: new THREE.Vector2() }, uLowN: { value: new THREE.Vector2(1, 1) }, uX0: { value: new THREE.Vector2() },
     },
     vertexShader: QUAD_VERT, fragmentShader: ASCII_FRAG, depthTest: false, depthWrite: false,
@@ -162,6 +172,32 @@ export function createAsciiPipeline(THREE, renderer, atlas, opts = {}) {
   const haloScene = new THREE.Scene(); haloScene.add(haloQuad);
   const asciiScene = new THREE.Scene(); asciiScene.add(asciiQuad);
 
+  // v14: contorno escuro dos personagens: a casca de cada malha de letras (um pouco maior, só as faces de trás)
+  // é desenhada antes das letras, com a cor do fundo bem escura. Recorta o personagem do chão cheio de letras.
+  const outlineMat = new THREE.ShaderMaterial({
+    uniforms: { uW: { value: P.outline }, uCol: { value: new THREE.Vector3() } },
+    vertexShader: `
+      uniform float uW;
+      void main(){
+        vec4 mv = modelViewMatrix * vec4(position, 1.0);
+        vec3 n = normalize(normalMatrix * normal);
+        vec2 d = n.xy; float l = length(d);
+        if (l > 1e-4) mv.xy += d / l * uW;
+        mv.z -= uW * 0.5;
+        gl_Position = projectionMatrix * mv;
+      }`,
+    fragmentShader: `uniform vec3 uCol; void main(){ gl_FragColor = vec4(uCol, 1.0); }`,
+    side: THREE.BackSide,
+  });
+  let tagN = 0;
+  function tagOutlines(scene) {
+    // marca de tempos em tempos (pedaços cortados e guardas novos entram sozinhos): malhas da frente com shader de letras
+    scene.traverse((o) => {
+      if (!o.isMesh || o.userData.noOutline || !o.layers.isEnabled(LAYER_FRONT)) return;
+      const m = o.material;
+      if (m && m.uniforms && m.uniforms.uCell) o.layers.enable(LAYER_OUT);
+    });
+  }
   const lowCam = new THREE.OrthographicCamera();
   const depthMat = new THREE.MeshBasicMaterial({ colorWrite: false });
   const tmpV = new THREE.Vector3();
@@ -182,7 +218,7 @@ export function createAsciiPipeline(THREE, renderer, atlas, opts = {}) {
   // worldPerPx: metros por pixel do aparelho (câmera ortográfica)
   function render(scene, camera, frame) {
     ensure();
-    const cellPx = Math.min(P.maxCell, Math.max(P.minCell, P.cellWorld / frame.worldPerPx));
+    const cellPx = Math.min(P.maxCell, Math.max(P.minCell, P.minCellCss * (frame.dpr || 1), P.cellWorld / frame.worldPerPx));
     let lw = Math.min(maxLow[0], Math.max(2, Math.round((W / cellPx) * P.sub)));
     let lh = Math.min(maxLow[1], Math.max(2, Math.round((H / cellPx) * P.sub)));
 
@@ -270,6 +306,15 @@ export function createAsciiPipeline(THREE, renderer, atlas, opts = {}) {
     u.uLow.value = low.texture;
     u.uHalo.value = halo.texture;
     renderer.render(asciiScene, quadCam);
+    if (P.outline > 0 && !frame.envOnly) {
+      if ((tagN++ % 30) === 0) tagOutlines(scene);
+      outlineMat.uniforms.uW.value = P.outline * (frame.outlineK || 1);
+      outlineMat.uniforms.uCol.value.set(frame.bg.r * 0.5, frame.bg.g * 0.5, frame.bg.b * 0.5);
+      camera.layers.set(LAYER_OUT);
+      scene.overrideMaterial = outlineMat;
+      renderer.render(scene, camera);
+      scene.overrideMaterial = null;
+    }
     camera.layers.set(LAYER_FRONT);
     if (!frame.envOnly) renderer.render(scene, camera);
 

@@ -127,6 +127,9 @@ export function buildWorld(ctx) {
       me.layers.set(layer);
       if (occ && ctx.occLayer != null) me.layers.enable(ctx.occLayer);
       me.matrixAutoUpdate = false;
+      // v14: o chão marcado (transparente só para levar o alfa) vai antes de todo o resto transparente
+      // (sombras redondas dos personagens, poças), senão a ordem por distância apagava as sombras
+      if (mat.transparent && mat.blending === THREE.NoBlending) me.renderOrder = -10;
       scene.add(me);
     }
   }
@@ -292,6 +295,10 @@ export function buildWorld(ctx) {
   const HOUSE = { s0: -5.8, s1: 9.0, depth: 7.4, wall: 4.6, ridge: 4.0 };
   const T_FENCE = 12.1; // v5: 0,8 m mais longe da fachada (praça com ~10 m livres)
 
+  // v14: o chão (grama, pátio, rua, tufos) sai com alfa 0,8 na textura do cenário: o pipeline deixa ele mais
+  // calmo (menos letras no escuro). Sem mistura (NoBlending): o alfa vai direto para a textura.
+  const groundM = M('#ffffff', null, 0, { vertexColors: true, transparent: true, opacity: 0.8, blending: THREE.NoBlending });
+
   // ---------- chão de grama (base) ----------
   {
     const S = 110, seg = 72;
@@ -308,7 +315,7 @@ export function buildWorld(ctx) {
       col[i * 3] = c.r; col[i * 3 + 1] = c.g; col[i * 3 + 2] = c.b;
     }
     geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
-    mesh(geo, M('#ffffff', null, 0, { vertexColors: true }));
+    mesh(geo, groundM);
   }
 
   // ---------- pátio de pedra entre a casa e a cerca ----------
@@ -338,7 +345,7 @@ export function buildWorld(ctx) {
       col[i * 3] = c.r; col[i * 3 + 1] = c.g; col[i * 3 + 2] = c.b;
     }
     geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
-    mesh(geo, M('#ffffff', null, 0, { vertexColors: true }), -0.5, 0.012, Dp / 2 - 0.2, frame);
+    mesh(geo, groundM, -0.5, 0.012, Dp / 2 - 0.2, frame);
   }
 
   // ---------- casarão ----------
@@ -689,7 +696,7 @@ export function buildWorld(ctx) {
       col[i * 3] = c.r; col[i * 3 + 1] = c.g; col[i * 3 + 2] = c.b;
     }
     geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
-    mesh(geo, M('#ffffff', null, 0, { vertexColors: true }), cx, 0.006, cz);
+    mesh(geo, groundM, cx, 0.006, cz);
   }
 
   // lampião de parede na casa 1 e poste na boca do beco entre as casas 4 e 5
@@ -888,12 +895,13 @@ export function buildWorld(ctx) {
     g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
     g.setAttribute('color', new THREE.Float32BufferAttribute(colv, 3));
     g.setAttribute('normal', new THREE.Float32BufferAttribute(nrm, 3));
-    const gm = new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide });
+    const gm = new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide, transparent: true, opacity: 0.8, blending: THREE.NoBlending });
     const R = 26;
     const want = 11500;
     const im = new THREE.InstancedMesh(g, gm, want);
     im.layers.set(layer);
     im.frustumCulled = false;
+    im.renderOrder = -10; // v14: chão marcado antes das sombras
     const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler(), v = new THREE.Vector3(), sc = new THREE.Vector3();
     const c = new THREE.Color();
     const base = new THREE.Color('#858569');

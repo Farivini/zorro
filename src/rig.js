@@ -327,9 +327,10 @@ function createLookRig(THREE, mat, C, opts) {
   const coat = look.coat || [0.62, 0.22, 0.22];
   // emi alto: mesmo no lado da sombra o casaco vira letra de densidade média (s, x, k) na cor dele,
   // então o guarda não some no chão escuro e não se confunde com o herói (claro)
-  const coatM = M(nm + ':coat', { cell: cE, baseCol: coat, emi: [coat[0] * 0.7, coat[1] * 0.7, coat[2] * 0.7], fill: 0.12, noise: 0.45, double: true });
+  // v14: casaco um pouco mais claro (o guarda escuro sumia no chão)
+  const coatM = M(nm + ':coat', { cell: cE, baseCol: coat, emi: [coat[0] * 0.95, coat[1] * 0.95, coat[2] * 0.95], fill: 0.14, noise: 0.45, double: true });
   // calça, botas, luvas, chapéu: escuro azulado, com piso de brilho para virar letra
-  const darkM = M('dark', { cell: cE, baseCol: [0.34, 0.35, 0.4], emi: [0.2, 0.2, 0.24], fill: 0.1, noise: 0.35 });
+  const darkM = M('dark', { cell: cE, baseCol: [0.38, 0.39, 0.44], emi: [0.29, 0.29, 0.34], fill: 0.12, noise: 0.35 });
   const skinM = M('skin', { cell: cE * 0.8, baseCol: [0.78, 0.68, 0.6], emi: [0.14, 0.12, 0.1], fill: 0.1 });
   // correia cruzada e borda do chapéu: claro frio (não é o laranja do herói)
   const strapM = M('strap', { cell: 0.06, baseCol: [0.72, 0.72, 0.68], emi: [0.5, 0.5, 0.5], fill: 0.25 });

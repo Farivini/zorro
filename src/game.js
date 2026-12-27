@@ -14,6 +14,7 @@ import { createHorse } from './horse.js';
 import { createCombat } from './combat/combat.js';
 import { createWeather } from './weather.js';
 import { createCuts } from './fx/cuts.js';
+import { createBlast } from './fx/blast.js';
 import { LAYER_ENV, LAYER_OCC } from './ascii/pipeline.js';
 
 // v2: uHDR liga o brilho (bloom) do pós-processamento. Com uHDR = 0 a
@@ -486,6 +487,29 @@ export function createGame(opt) {
     },
   });
 
+  // ---------- v11: estragos no cenário e explosões (fx/blast.js) ----------
+  // destroços do cenário têm a própria instância de cortes (tetos próprios: não roubam os pedaços dos guardas)
+  const debris = createCuts(THREE, {
+    scene, points: pMat, GL, glyphs: [GL.bar, GL.slash, GL.back, GL.dash],
+    groundY: (x, z, maxY) => trav.groundY(x, z, maxY),
+    params: { maxPieces: 8, maxChips: 180, pieceLife: 7 },
+  });
+  const BLAST_COL = new THREE.Color(1.0, 0.94, 0.76); // clarão branco amarelado
+  const SPARK_COL = new THREE.Color('#ff8a2a');
+  const blast = createBlast(THREE, {
+    scene, world, cuts: debris, emit, GL, atlas: atlasInfo, uPx: pMat.uniforms.uPx, envLayer: LAYER_ENV,
+    groundY: (x, z, maxY) => trav.groundY(x, z, maxY),
+    enabled: opt.explosions !== false,
+    hero: () => hero.position,
+    kick(dx, dz, shake, stop, slow) {
+      if (shake >= state.shake) { state.shake = shake; state.pushX = dx; state.pushZ = dz; }
+      state.hitStop = Math.max(state.hitStop, stop);
+      if (slow) state.slow = Math.max(state.slow, slow);
+    },
+  });
+  // guardas no raio caem ou cambaleiam (a parte do herói e dos barris entra depois)
+  blast.onBlast = (info) => { combat.blast(info.x, info.z, info.radius, info.power); };
+
   function updateParts(dt) {
     for (let i = 0; i < MAXP; i++) {
       const p = parts[i];
@@ -844,13 +868,29 @@ export function createGame(opt) {
       }
     }
     state.flash = Math.max(0, state.flash - dt * 5);
-    G.uL.value[NL - 1].set(state.flashPos.x, state.flashPos.y, state.flashPos.z, 5.5);
-    G.uLC.value[NL - 1].set(WARM.r, WARM.g, WARM.b).multiplyScalar(state.flash * 1.6);
-    flashLight.position.copy(state.flashPos);
-    flashLight.intensity = state.flash * 14;
+    const BL = blast.light;
+    if (BL.k > 0.01 && BL.k >= state.flash) {
+      // v11: a explosão usa o slot da faísca (luz branca amarelada, raio maior)
+      G.uL.value[NL - 1].set(BL.x, BL.y, BL.z, BL.r);
+      G.uLC.value[NL - 1].set(BLAST_COL.r, BLAST_COL.g, BLAST_COL.b).multiplyScalar(BL.k * 2.2);
+      flashLight.position.set(BL.x, BL.y, BL.z);
+      flashLight.color.copy(BLAST_COL);
+      flashLight.distance = BL.r * 1.3;
+      flashLight.intensity = BL.k * 30;
+    } else {
+      G.uL.value[NL - 1].set(state.flashPos.x, state.flashPos.y, state.flashPos.z, 5.5);
+      G.uLC.value[NL - 1].set(WARM.r, WARM.g, WARM.b).multiplyScalar(state.flash * 1.6);
+      flashLight.position.copy(state.flashPos);
+      flashLight.color.copy(SPARK_COL);
+      flashLight.distance = 6;
+      flashLight.intensity = state.flash * 14;
+    }
 
     updateParts(dt);
     cuts.update(adt);
+    debris.update(adt);
+    blast.update(dt, adt);
+    frameInfo.blast = blast.frame;
 
     // camera segue o heroi, com abertura inicial (perto -> longe)
     if (started) state.intro = Math.min(1, state.intro + dt / 3.2);
@@ -1011,6 +1051,7 @@ export function createGame(opt) {
 
   const frameInfo = {
     flash: 0,
+    blast: null, // v11: clarão local da explosão para o pipeline
     get worldPerPx() { return state.worldPerPx || 0.02; },
     bg: { r: BG.r, g: BG.g, b: BG.b },
     bgLinear: { r: Math.pow(BG.r, 2.2), g: Math.pow(BG.g, 2.2), b: Math.pow(BG.b, 2.2) },
@@ -1029,6 +1070,9 @@ export function createGame(opt) {
     get fight() { return { ...fightStats, alive: combat.alive, engaged: combat.engaged, counterOpen: combat.counterOpen }; },
     // v8: postura da defesa (0..1), guarda quebrada e choque de espadas (apertar golpe rápido)
     get duel() { return { posture: combat.heroPosture == null ? 1 : combat.heroPosture, broken: !!combat.heroBroken, bind: !!combat.bindActive, engaged: !!combat.engaged }; },
-    _debug: { parts, cuts, hero, dummy, rig, loco, slash: slashA, trav, horse, combat, travPose, weather },
+    // v11: estragos e explosões (API em fx/blast.js)
+    blast,
+    resetDamage() { blast.reset(); },
+    _debug: { parts, cuts, hero, dummy, rig, loco, slash: slashA, trav, horse, combat, travPose, weather, blast, debris, world },
   };
 }

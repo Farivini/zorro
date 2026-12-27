@@ -45,6 +45,7 @@ const ASCII_FRAG = `
   uniform float uSat; uniform float uSatHi; uniform vec3 uDens; // v6: cor apagada do mundo e densidade pela luz
   uniform vec2 uWater; // v7: letras de água (onda, igual)
   uniform float uAlign; uniform vec2 uId0; uniform vec2 uLowN; uniform vec2 uX0;
+  uniform vec4 uBlast; // v11: clarão local da explosão (centro na tela em px, raio em px, força)
   float hash(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
   // prende a amostra dentro da área desenhada (fora dela a textura tem sobra preta, que virava uma coluna de | na borda)
   vec3 lowAt(vec2 uv){ uv = clamp(uv, uLowTexel, 1.0 - uLowTexel); return pow(max(texture2D(uLow, uv * uLowScale).rgb, vec3(0.0)), vec3(0.4545)); }
@@ -60,10 +61,17 @@ const ASCII_FRAG = `
     // alinhado: cada letra lê exatamente o seu par de amostras (não desliza com a câmera)
     if (uAlign > 0.5) { uv = (id - uId0 + 0.5) / uLowN; du = vec2(1.0 / uLowN.x, 0.0); dv = vec2(0.0, 1.0 / uLowN.y); }
     vec3 col = lowAt(uv);
-    float l = lum(col);
     // bordas pela diferença de luz entre células vizinhas
     float lx = lum(lowAt(uv + du)) - lum(lowAt(uv - du));
     float ly = lum(lowAt(uv + dv)) - lum(lowAt(uv - dv));
+    // v11: perto da explosão a grade enche de letras claras (branco amarelado) por uns quadros
+    float fb = 0.0;
+    if (uBlast.w > 0.0) {
+      float dd = length(c - uBlast.xy) / max(uBlast.z, 1.0);
+      fb = uBlast.w * (1.0 - smoothstep(0.3, 1.0, dd));
+      col = mix(col, vec3(1.0, 0.95, 0.76) * max(lum(col) * 1.5, 0.9), fb * 0.85);
+    }
+    float l = lum(col);
     float b = clamp(pow(l * uGain, 0.8), 0.0, 1.0);
     float cls = min(floor(b * uC), uC - 1.0);
     float h = hash(id - uShift);
@@ -74,7 +82,7 @@ const ASCII_FRAG = `
     bool edge = e > uEdge && cls > 1.0 && wet < 0.5;
     // v6: a luz decide a densidade. No escuro sobram poucas letras (espalhadas, sempre as mesmas
     // no mundo, então não piscam ao andar); na luz a grade fica cheia. Bordas resistem mais.
-    float keep = mix(uDens.x, 1.0, smoothstep(uDens.y, uDens.z, b)) + (edge ? 0.35 : 0.0) + wet * 0.3;
+    float keep = mix(mix(uDens.x, 1.0, fb), 1.0, smoothstep(uDens.y, uDens.z, b)) + (edge ? 0.35 : 0.0) + wet * 0.3;
     bool show = hash(id - uShift + vec2(31.7, 11.3)) < keep;
     if (wet > 0.5 && cls > 0.0) slot = hash(id - uShift + 3.3) > 0.72 ? uWater.y : uWater.x;
     else if (edge) {
@@ -97,6 +105,7 @@ const ASCII_FRAG = `
     if (uAlign > 0.5) hu = (p - uX0) / (uLowN * uCell);
     vec3 halo = texture2D(uHalo, hu * uHaloScale).rgb;
     o += halo * uGlow;
+    o += vec3(1.0, 0.92, 0.7) * (fb * fb * 0.16); // v11: o fundo da célula acende junto no clarão
     vec2 v = p / uRes - 0.5;
     o *= mix(1.0, 1.0 - uVignette, smoothstep(0.35, 0.85, length(v * vec2(1.0, 0.8)) * 1.25));
     gl_FragColor = vec4(o, 1.0);
@@ -139,6 +148,7 @@ export function createAsciiPipeline(THREE, renderer, atlas, opts = {}) {
       uFill: { value: P.fill }, uVignette: { value: P.vignette },
       uWater: { value: new THREE.Vector2(atlas.named.tilde, atlas.named.eq) },
       uSat: { value: P.sat }, uSatHi: { value: P.satHi }, uDens: { value: new THREE.Vector3(P.densMin, P.dens0, P.dens1) },
+      uBlast: { value: new THREE.Vector4(0, 0, 1, 0) },
       uAlign: { value: P.align ? 1 : 0 }, uId0: { value: new THREE.Vector2() }, uLowN: { value: new THREE.Vector2(1, 1) }, uX0: { value: new THREE.Vector2() },
     },
     vertexShader: QUAD_VERT, fragmentShader: ASCII_FRAG, depthTest: false, depthWrite: false,
@@ -211,6 +221,12 @@ export function createAsciiPipeline(THREE, renderer, atlas, opts = {}) {
     const fl = frame.flash || 0;
     u.uDens.value.x = P.densMin + (1 - P.densMin) * fl;
     u.uGain.value = P.gain * (1 + 0.35 * fl);
+    // v11: clarão local (frame.blast = { x, y, z, r em metros, s 0..1 }), na tela
+    const bl = frame.blast;
+    if (bl && bl.s > 0.002) {
+      tmpV.set(bl.x, bl.y, bl.z).project(camera);
+      u.uBlast.value.set((tmpV.x * 0.5 + 0.5) * W, (tmpV.y * 0.5 + 0.5) * H, bl.r / Math.max(frame.worldPerPx, 1e-5), bl.s);
+    } else u.uBlast.value.w = 0;
 
     const prevAuto = renderer.autoClear;
     const prevBg = scene.background;

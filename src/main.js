@@ -49,6 +49,7 @@ const opt = {
   rain: params.get('chuva') !== '0', // ?chuva=0 desliga chuva e relâmpago
   lightning: params.get('raio') !== '0', // ?raio=0 só desliga o relâmpago
   cuts: params.get('cortes') !== '0', // ?cortes=0 tira os pedaços e as lascas dos cortes
+  explosions: params.get('explosoes') !== '0', // ?explosoes=0 tira explosões e peças quebrando (v11)
   onHit: (n, strong) => {
     hud.dummy = n; drawHud();
     $('slash').classList.add('hit');
@@ -69,6 +70,7 @@ opt.onEnemyDown = (f) => { hud.down = f.down; drawHud(); };
 opt.onHeroHit = (f) => { hud.taken = f.taken; drawHud(); vib(40); };
 opt.onClash = (s) => vib(10 + 30 * s);
 const game = createGame(opt);
+if (params.get('debug') === '1') window.game = game; // v11: ?debug=1 deixa o jogo no console (game.blast.explode...)
 const pipe = createAsciiPipeline(THREE, renderer, game.atlas);
 const GLOW = pipe.params.glow;
 function setFx(on) {

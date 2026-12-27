@@ -27,7 +27,9 @@ Cortes: a espada tira pedaços dos bonecos. Onde a lâmina passa, as letras do c
 
 Esgrima: a espada tem lâmina que afina até a ponta (um traço `|` no meio, que continua traço em qualquer ângulo), guarda em cruz, punho e pomo; os guardas usam um sabre levemente curvo. Em guarda, o herói fica em en garde (ponta no peito do inimigo, peso no pé de trás, braço livre para cima) e a defesa muda com a linha do ataque (alta, cruzada por cima, baixa). A lâmina vem atrasada no golpe e passa um pouco do ponto (peso da espada); o arco varrido deixa um rastro de letras na direção do corte; a pausa no impacto cresce com a força do golpe e só quem apanha treme; a reação muda com o golpe (estocada dobra a cintura, corte alto joga a cabeça para trás, corte de lado gira o tronco).
 
-Parâmetros na URL: `?cortes=0` tira os pedaços e as lascas, `?chuva=0` tira a chuva e o relâmpago, `?raio=0` só o relâmpago, `?fps=1` mostra fps e resolução, `?fx=0` começa sem brilho, `?dpr=1.5` fixa a resolução, `?vib=0` tira a vibração no acerto.
+Explosões e tiros (v11, primeira parte: o cenário): a cerca (por vão), os caixotes e o barril soltos, a platibanda da frente das casas baixas e o guarda-corpo da sacada quebram. Madeira solta 2 a 4 pedaços compridos e farpas (`| / \ -`), o poste tomba pela base; o barril solta as aduelas e o aro; o adobe solta blocos e uma nuvem de pó. O caixote de cima da pilha cai inteiro quando o de baixo quebra. Quando uma peça quebra, a colisão dela sai junto (dá para passar pela cerca quebrada, o cavalo também). Os caixotes da casa 1, que são o caminho para os telhados, não quebram. A explosão acende as letras em volta (branco amarelado, uns quadros), empurra a câmera, levanta fumaça cinza (feita de letras da própria grade, sobe e vai com o vento), pó e brasas, deixa queimado no chão e nas paredes perto e derruba os guardas no raio. Bala na parede deixa buraco com borda clara (no adobe aparece o tijolo), no chão levanta terra, na madeira solta farpas. As marcas ficam até reiniciar. Por enquanto só dá para disparar pelo console, abrindo com `?debug=1` (ex.: `game.blast.explode({ x: 0, y: 0.3, z: 5 }, 3, 1)`); o guarda de mosquete e os barris de pólvora vêm na segunda parte.
+
+Parâmetros na URL: `?explosoes=0` tira explosões e peças quebrando, `?debug=1` deixa `game` no console, `?cortes=0` tira os pedaços e as lascas, `?chuva=0` tira a chuva e o relâmpago, `?raio=0` só o relâmpago, `?fps=1` mostra fps e resolução, `?fx=0` começa sem brilho, `?dpr=1.5` fixa a resolução, `?vib=0` tira a vibração no acerto.
 
 ## Como a imagem é feita
 
@@ -55,6 +57,7 @@ Parâmetros na URL: `?cortes=0` tira os pedaços e as lascas, `?chuva=0` tira a 
 - `src/horse.js`: o cavalo (passo, trote, galope).
 - `src/weather.js`: chuva, relâmpago e poças.
 - `src/fx/cuts.js`: cortes (buracos no corpo, pedaços soltos com física, lascas de letra).
+- `src/fx/blast.js`: estragos no cenário (crateras e queimados no shader do cenário, fumaça e pó, peças quebráveis) e explosões; a API está no começo do arquivo.
 - `src/combat/combat.js`: guardas, diretor de ataques (um por vez), aparar, esquivar, contra-atacar.
 - `docs/CONTRATO-v5.md`: como as partes da v5 se encaixam.
 - `docs/CONTRATO.md`: convenções do esqueleto e dos módulos de animação.

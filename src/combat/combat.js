@@ -633,8 +633,10 @@ export function createCombat(THREE, ctx) {
   }
 
   const DEATH = ['senta', 'ajoelha', 'gira'];
-  function killEnemy(e, counter, variant) {
-    const dx = hx - e.x, dz = hz - e.z, d = Math.hypot(dx, dz) || 1, fx = dx / d, fz = dz / d;
+  // from (v11, opcional): {x, z} de onde veio a força (explosão); sem ele, do herói
+  function killEnemy(e, counter, variant, from) {
+    const ox = from ? from.x : hx, oz = from ? from.z : hz;
+    const dx = ox - e.x, dz = oz - e.z, d = Math.hypot(dx, dz) || 1, fx = dx / d, fz = dz / d;
     const px = e.x + fx * 0.3, pz = e.z + fz * 0.3;
     if (bindE === e) releaseBind();
     e.alive = false; e.hp = 0;
@@ -1343,6 +1345,40 @@ export function createCombat(THREE, ctx) {
     K.heroBroken = now < brokenUntil;
     K.bindActive = !!bindE;
     K.bindBar = bindE ? clamp(bindBar, -1, 1) : 0;
+  };
+
+  // v11: explosão em (x, z) com raio r e força power (1 = barril de pólvora).
+  // Força no guarda k = power * (1 - d / r): de 0,45 para cima ele cai (gira se for perto),
+  // abaixo disso cambaleia para longe. Devolve quantos guardas pegou.
+  const blastFrom = { x: 0, z: 0 };
+  K.blast = function (x, z, r, power) {
+    if (!(r > 0)) return 0;
+    blastFrom.x = x; blastFrom.z = z;
+    const pw = power == null ? 1 : power;
+    let n = 0;
+    for (const e of enemies) {
+      if (!e.alive) continue;
+      const dx = x - e.x, dz = z - e.z, d = Math.hypot(dx, dz);
+      if (d >= r) continue;
+      const k = pw * (1 - d / r);
+      if (k <= 0.05) continue;
+      n++;
+      const fx = d > 1e-4 ? dx / d : 0, fz = d > 1e-4 ? dz / d : 1;
+      if (k >= 0.45) {
+        killEnemy(e, false, k > 0.75 ? 2 : 0, blastFrom);
+        continue;
+      }
+      // cambaleia: reação de golpe forte para longe da explosão, perde a vez de atacar
+      if (bindE === e) releaseBind();
+      if (attacker === e) endAttack(e, 0.6);
+      if (counterE === e) { counterE = null; counterUntil = -1e9; }
+      e.riposteAt = -1;
+      e.flashT = 0.1;
+      e.slash.hitReact(fx, fz, e.face, 1 + k * 1.5, 'alto');
+      e.state = 'hit'; e.t = 0;
+      ev('explosao', e.i, k);
+    }
+    return n;
   };
 
   // círculos de colisão dos inimigos vivos para o game: [[x, z, r], ...] (mesmo array, sem alocar)

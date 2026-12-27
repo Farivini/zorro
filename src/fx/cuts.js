@@ -33,6 +33,7 @@ export function createCuts(THREE, ctx) {
     chipRest: [4, 7], //   segundos parada no chão
     bounce: 0.28,
     gravity: 9.8,
+    ...(ctx.params || {}), // v11: a segunda instância (destroços do cenário) usa tetos próprios
   };
 
   // ---------- 1) feridas ----------
@@ -149,10 +150,13 @@ export function createCuts(THREE, ctx) {
     scene.add(chipPoints);
   }
   for (let i = 0; i < MAXC; i++) cPos[i * 3 + 1] = -50;
-  let cNext = 0, chipCount = 0;
+  let cNext = 0, chipCount = 0, chipDirty = false;
   const tmpCol = new THREE.Color();
   // n lascas saindo de (x,y,z) na direção (dx,dz) (para onde a lâmina empurra), cor da peça
-  function chip(x, y, z, n, dx, dz, power, col, size) {
+  // glyphs (v11, opcional): letras que ficam no chão (ex.: farpas | / \ ou pó . , :)
+  function chip(x, y, z, n, dx, dz, power, col, size, glyphs) {
+    const BG = glyphs && glyphs.length ? glyphs : BODY;
+    chipDirty = true;
     for (let k = 0; k < n; k++) {
       const c = chips[cNext];
       cNext = (cNext + 1) % MAXC;
@@ -167,7 +171,7 @@ export function createCuts(THREE, ctx) {
       const v = 0.85 + rnd() * 0.3;
       c.r = col.r * v; c.g = col.g * v; c.b = col.b * v;
       c.size = (size || 0.2) * (0.75 + rnd() * 0.5);
-      c.body = BODY[(rnd() * BODY.length) | 0];
+      c.body = BG[(rnd() * BG.length) | 0];
       c.glyph = c.body;
       c.spin = (rnd() < 0.5 ? -1 : 1) * (10 + rnd() * 16); // voltas de letra por segundo no ar
       c.ph = rnd() * 4;
@@ -179,7 +183,10 @@ export function createCuts(THREE, ctx) {
   function chipsFromMesh(me, n, power, push) {
     me.getWorldPosition(wc);
     const bs = me.geometry.boundingSphere;
-    partColor(BASE.get(me) || me.material, tmpCol);
+    // v11: peças do cenário guardam a cor das lascas em userData.chipCol ([r, g, b])
+    const cc = me.userData.chipCol;
+    if (cc) tmpCol.setRGB(cc[0], cc[1], cc[2]);
+    else partColor(BASE.get(me) || me.material, tmpCol);
     const rr = bs ? bs.radius * 0.6 : 0.1;
     for (let k = 0; k < n; k++) {
       const a = rnd() * Math.PI * 2;
@@ -188,6 +195,10 @@ export function createCuts(THREE, ctx) {
     }
   }
   function updateChips(dt) {
+    // v11: nada no ar nem no chão: não mexe nos buffers (e os pontos nem desenham)
+    if (chipCount === 0 && !chipDirty) return;
+    chipDirty = chipCount > 0;
+    if (chipPoints) chipPoints.visible = chipCount > 0;
     const g = P.gravity;
     for (let i = 0; i < MAXC; i++) {
       const c = chips[i];
@@ -400,9 +411,18 @@ export function createCuts(THREE, ctx) {
     updateChips(dt);
   }
 
+  // v11: tira todos os pedaços e lascas (reset do cenário)
+  function clear() {
+    for (const p of pieces) { p.done = true; scene.remove(p.obj); }
+    pieces.length = 0;
+    for (let i = 0; i < MAXC; i++) { chips[i].on = false; cPos[i * 3 + 1] = -50; cSize[i] = 0; }
+    chipCount = 0; chipDirty = true;
+    updateChips(0);
+  }
+
   return {
     params: P,
-    prepare, wound, heal, clearHoles, sever, chip, chipsFromMesh, partColor, restore, update,
+    prepare, wound, heal, clearHoles, sever, chip, chipsFromMesh, partColor, restore, update, clear,
     get pieces() { return pieces.length; },
     get chips() { return chipCount; },
     _debug: { pieces, chips },

@@ -1143,6 +1143,8 @@ export function createCombat(THREE, ctx) {
   function updateEnemy(e, dt) {
     if (e.state === 'gone') return;
     e.t += dt;
+    // v16: o tempo de cego corre mesmo fora do estado 'blind' (um chute ou golpe interrompe a andança)
+    if (e.blindT > 0 && e.state !== 'blind') { e.blindT -= dt; if (e.blindT <= 0) { e.blindT = 0; ev('barril-caiu', e.i); } }
     const S = e.slash, dh = distHero(e);
     let walk = false; // true: anda pela locomoção (de frente para onde vai); false: postura de luta
     switch (e.state) {
@@ -1314,7 +1316,8 @@ export function createCombat(THREE, ctx) {
         if (e.t > e.wanderT) { e.t = 0; e.wanderT = 0.6 + rnd() * 0.7; const a = rnd() * Math.PI * 2; e.wx = e.x + Math.cos(a) * 1.6; e.wz = e.z + Math.sin(a) * 1.6; }
         walkTo(e, dt, e.wx, e.wz, false);
         if (e.bumpCD <= 0) for (const o of enemies) {
-          if (o === e || !o.alive || o.dormant || Math.hypot(o.x - e.x, o.z - e.z) > 0.85) continue;
+          // contato: a separação dos guardas (P.sepEnemy) não deixa chegarem mais perto que isso
+          if (o === e || !o.alive || o.dormant || Math.hypot(o.x - e.x, o.z - e.z) > P.sepEnemy + 0.12) continue;
           e.bumpCD = 0.9;
           bump(o, e.x, e.z); bump(e, o.x, o.z);
           ev('esbarrou', e.i, o.i);

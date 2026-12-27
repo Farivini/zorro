@@ -64,7 +64,7 @@ export const PHASE1_SPAWNS = [
   { x: -1.0, z: 6.2, group: 'praca', temper: 'agressivo', hold: true }, // junto do barril, fora da linha do tiro
   { x: 0.9, z: 6.9, group: 'praca', temper: 'cauteloso', hold: true },
   { x: 5.0, z: -2.2, group: 'escopeta', musket: true, hold: true },
-  { x: CAGE.x + 1.6, z: CAGE.z + 1.3, group: 'jaula', temper: 'agressivo', hold: true, key: true },
+  { x: CAGE.x + 1.6, z: CAGE.z + 1.3, group: 'jaula', temper: 'agressivo', hold: true, key: true, disarm: true }, // v16: arranca a espada
   { ...PT(3.4, 17.2), group: 'sino', temper: 'agressivo', dormant: true }, // v15: vêm de mais longe (dá tempo do fogo)
   { ...PT(2.2, 18.2), group: 'sino', temper: 'cauteloso', dormant: true },
 ];
@@ -195,6 +195,24 @@ export function createPhase1(THREE, api) {
     if (W_.circles && W_.circles !== W_.solidCircles) W_.circles.push(c);
   }
 
+  // ---------- v16: objetos junto da jaula (o guarda da chave arranca a espada: luta de mão até pegá-la) ----------
+  // barril comum (vai na cabeça do guarda) e escada de madeira deitada (pegar e girar acerta em volta)
+  if (api.pickups) {
+    const bm = envMesh(new THREE.CylinderGeometry(0.3, 0.34, 0.8, 10), darkWoodM, 0, 0.4, 0, bgrp);
+    envMesh(new THREE.CylinderGeometry(0.345, 0.345, 0.06, 10), plankM, 0, 0.22, 0, bm);
+    envMesh(new THREE.CylinderGeometry(0.335, 0.335, 0.06, 10), plankM, 0, -0.22, 0, bm);
+    const BX = -2.75, BZ = 0.35;
+    bm.position.set(BX, 0.4, BZ);
+    api.pickups.push({ kind: 'barril', x: BX, z: BZ, mesh: bm, gone: false, home: { x: BX, z: BZ, pos: bm.position.clone(), rot: bm.rotation.clone() } });
+    const lad = new THREE.Group();
+    bgrp.add(lad);
+    for (const x of [-0.25, 0.25]) envMesh(new THREE.BoxGeometry(0.07, 2.3, 0.07), plankM, x, 0, 0, lad);
+    for (let i = 0; i < 6; i++) envMesh(new THREE.BoxGeometry(0.5, 0.05, 0.05), darkWoodM, 0, -1.0 + i * 0.4, 0, lad);
+    const LX = -3.7, LZ = -1.25;
+    lad.position.set(LX, 0.05, LZ); lad.rotation.set(Math.PI / 2, 0.4, 0); // deitada no chão
+    api.pickups.push({ kind: 'escada', x: LX, z: LZ, mesh: lad, gone: false, home: { x: LX, z: LZ, pos: lad.position.clone(), rot: lad.rotation.clone() } });
+  }
+
   // ---------- carpinteiro (letras presas ao corpo, como os guardas) ----------
   const cRig = api.createRig(THREE, api.mat, api.C, { look: { name: 'carpinteiro', coat: [0.5, 0.44, 0.34], hat: 'bone' }, matCache: api.matCache });
   if (cRig.sword) cRig.sword.visible = false;
@@ -238,7 +256,7 @@ export function createPhase1(THREE, api) {
   let freed = false, deadT = -1, introT = 0, endT = 0, lastHurtT = -9;
   // v15: ensina jogando: câmera lenta no primeiro "!" (defesa pulsando), depois golpe e chute
   F.timeScale = 1; F.pulse = null;
-  const teach = { parry: 0, attack: 0, kick: 0, t: 0 };
+  const teach = { parry: 0, attack: 0, kick: 0, hands: 0, t: 0 };
   // v15: tiro com roteiro (barril da praça), feno no portão, pulo da cerca
   let shotState = 0, shotT = 0, hayLit = false, hayT = 0;
   F.hay = HAY_GATE; F.hopAt = HOP_AT;
@@ -250,6 +268,8 @@ export function createPhase1(THREE, api) {
       if ((n === 'aparou' || n === 'bloqueou') && teach.attack === 0) { teach.attack = 1; teach.t = 0; }
     } else if (teach.attack === 1 && (n === 'golpe' || n === 'contra')) teach.attack = 2;
     if (n === 'escudo' && teach.kick === 0) { teach.kick = 1; teach.t = 0; }
+    if (n === 'desarmou' && !teach.hands) { teach.hands = 1; teach.t = 0; } // v16: espada voou: mão limpa
+    else if (teach.hands === 1 && (n === 'golpe' || n === 'jogou')) teach.hands = 2;
     else if (teach.kick === 1 && (n === 'chute' || n === 'chutou')) teach.kick = 2;
     if (n === 'de-cima' && en && en.group === 'dados') startGroup('dados');
   };
@@ -260,6 +280,7 @@ export function createPhase1(THREE, api) {
     if (teach.parry === 1) { goal = 0.16; F.pulse = 'defesa'; if (teach.t > 4.5) teach.parry = 2; }
     else if (teach.attack === 1) { goal = 0.4; F.pulse = 'golpe'; if (teach.t > 1.6) teach.attack = 2; }
     else if (teach.kick === 1) { goal = 0.35; F.pulse = 'chute'; if (teach.t > 2.4) teach.kick = 2; }
+    else if (teach.hands === 1) { goal = 0.3; F.pulse = 'golpe'; if (teach.t > 2.0) teach.hands = 2; }
     // entra rápido na câmera lenta e sai um pouco mais devagar
     F.timeScale += (goal - F.timeScale) * Math.min(1, dt * (goal < F.timeScale ? 14 : 5));
     if (Math.abs(F.timeScale - 1) < 0.01) F.timeScale = 1;

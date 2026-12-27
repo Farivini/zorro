@@ -53,6 +53,7 @@ const opt = {
   explosions: params.get('explosoes') !== '0', // ?explosoes=0 tira explosões e peças quebrando (v11)
   fire: params.get('fogo') !== '0', // ?fogo=0 tira o fogo que se espalha (v12)
   phase: params.get('livre') !== '1', // v13: fase 1 (A praça); ?livre=1 volta à cena livre de antes
+  maos: params.get('maos') !== '0', // v16: luta de mão limpa e objetos (escada, barril, ripa); ?maos=0 desliga
   legible: params.get('nitido') !== '0', // v14: letras maiores no celular, chão calmo e contorno; ?nitido=0 desliga
   onHit: (n, strong) => {
     hud.dummy = n; drawHud();

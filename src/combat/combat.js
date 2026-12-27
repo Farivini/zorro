@@ -469,6 +469,8 @@ export function createCombat(THREE, ctx) {
         }
       }
       if (intentK === 0 && now - lastSpinT > P.spinCD && surrounded()) intentK = 3;
+      // cada golpe começa sem resto do deslizamento anterior (senão o passo de lado vai somando)
+      assistVx = 0; assistVz = 0; assistUntil = 0;
       if (d > P.assistStop + 0.05) {
         const go = Math.min(d - P.assistStop, 1.0), T = 0.14;
         assistVx = tx * go / T; assistVz = tz * go / T; assistUntil = now + T;

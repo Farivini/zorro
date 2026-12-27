@@ -469,7 +469,7 @@ export function createGame(opt) {
     }
     enemySpawns[far] = { x: enemySpawns[far].x, z: enemySpawns[far].z, musket: true };
   }
-  const fightStats = { down: 0, taken: 0, parries: 0 };
+  const fightStats = { down: 0, taken: 0, parries: 0, parried: 0 };
   let phase = null; // v13: fase 1 (criada mais abaixo, quando tudo existe)
   const combat = createCombat(THREE, {
     scene, mat, C, createRig, createLocomotion, createSlash,
@@ -478,7 +478,8 @@ export function createGame(opt) {
     screenRight, screenUp, circles: world.circles, bounds: world.bounds, envLayer: LAYER_ENV,
     // v13: na fase os guardas não voltam (cada encontro vencido fica vencido) e a bala tira 2 marcas
     params: Object.assign({ aggro: 6.5 }, PHASE ? { phase: true, respawn: Infinity, ballDmg: 2, max: 8 } : {}, opt.combatParams || {}),
-    onEvent: opt.onCombatEvent || null, // só testes
+    // v13: conta as aparadas de verdade (o fim da fase mostra); opt.onCombatEvent só nos testes
+    onEvent(n, a, b) { if (n === 'aparou') fightStats.parried++; if (opt.onCombatEvent) opt.onCombatEvent(n, a, b); },
     onHeroHit(dmg, from) {
       fightStats.taken += dmg;
       if (phase) phase.hurt(dmg);
@@ -624,7 +625,7 @@ export function createGame(opt) {
       heroPos: () => hero.position,
       riding: () => mountState === 'ride',
       holding: () => input.actHeld,
-      parries: () => fightStats.parries,
+      parries: () => fightStats.parried,
       shake: (k) => { if (k >= state.shake) { state.shake = k; state.pushX = 0; state.pushZ = 0; } },
       respawn(x, y, z, face) {
         mountState = null; mountT = 0; horseCall = false;

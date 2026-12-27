@@ -916,8 +916,10 @@ export function createGame(opt) {
     // v15: pulo da cerca
     if (hop.t < 0 && mountState === 'ride' && horse.speed > 4.2) {
       const hp = horse.root.position, fx = Math.sin(horse.face), fz = Math.cos(horse.face);
-      const tf = fenceT(hp.x + fx * 1.3, hp.z + fz * 1.3), vn = (fx * FNX + fz * FNZ) * horse.speed;
-      if (Math.abs(tf - 12.4) < 0.5 && Math.abs(vn) > 3.0) {
+      // a colisão do cavalo (círculo da frente 0,85 m adiante, raio 0,42, contra o poste de raio 0,75) para o centro
+      // ~2 m antes da linha da cerca: a sonda fica 2,2 m à frente para o pulo sair antes da batida
+      const tf = fenceT(hp.x + fx * 2.2, hp.z + fz * 2.2), vn = (fx * FNX + fz * FNZ) * horse.speed;
+      if (Math.abs(tf - 12.4) < 0.6 && Math.abs(vn) > 3.0) {
         hop.t = 0;
         hop.circles = world.circles.filter((c) => !(c[3] != null && c[3] <= 1.31 && Math.abs(fenceT(c[0], c[1]) - 12.4) < 0.3));
         sound('cavalo-pulo', 0.8);
@@ -996,19 +998,17 @@ export function createGame(opt) {
       if (trav.state === 'hang') hangRoot.copy(trav.pos);
       // subindo: o corpo fica no ponto do pendurado e a pose faz a subida; no fim pula para cima
       hero.position.copy(trav.state === 'climb' ? hangRoot : trav.pos);
-      // v15: cair do alto em cima de um guarda derruba de vez (pouso depois de uma queda de mais de 1 m)
-      if (trav.state === 'air') airTop = Math.max(airTop, trav.pos.y);
-      else {
-        if (ts === 'air' && trav.state === 'ground' && airTop - trav.pos.y > 1.0 && trav.pos.y < 0.5) {
-          const e = combat.takedown(trav.pos.x, trav.pos.z, 1.5);
-          if (e) {
-            state.hitStop = Math.max(state.hitStop, 0.16); state.slow = Math.max(state.slow, 0.5);
-            if (state.shake < 0.12) { state.shake = 0.12; state.pushX = 0; state.pushZ = 0; }
-            for (let k = 0; k < 10; k++) { const a = (k / 10) * Math.PI * 2; emit({ x: e.x, y: 0.1, z: e.z, vx: Math.cos(a) * 2.2, vy: 0.4, vz: Math.sin(a) * 2.2, max: 0.45, size: 0.16, r: 0.75, gr: 0.72, b: 0.66, glyph: GL.dot, grav: 0.5 }); }
-          }
+      // v15: cair do alto em cima de um guarda derruba de vez. Conta a altura de onde ele saiu (o último apoio:
+      // chão, alto da carroça, beirada), não o topo do pulo: pulo comum no chão não derruba ninguém
+      if (ts === 'air' && trav.state === 'ground' && airTop - trav.pos.y > 1.0 && trav.pos.y < 0.5) {
+        const e = combat.takedown(trav.pos.x, trav.pos.z, 1.5);
+        if (e) {
+          state.hitStop = Math.max(state.hitStop, 0.16); state.slow = Math.max(state.slow, 0.5);
+          if (state.shake < 0.12) { state.shake = 0.12; state.pushX = 0; state.pushZ = 0; }
+          for (let k = 0; k < 10; k++) { const a = (k / 10) * Math.PI * 2; emit({ x: e.x, y: 0.1, z: e.z, vx: Math.cos(a) * 2.2, vy: 0.4, vz: Math.sin(a) * 2.2, max: 0.45, size: 0.16, r: 0.75, gr: 0.72, b: 0.66, glyph: GL.dot, grav: 0.5 }); }
         }
-        airTop = trav.pos.y;
       }
+      if (trav.state !== 'air') airTop = trav.pos.y; // airTop = altura do último apoio
     }
     heroState = rope.active ? 'rope' : mountState || trav.state;
     state.x = hero.position.x; state.z = hero.position.z;

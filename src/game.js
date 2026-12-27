@@ -514,7 +514,6 @@ export function createGame(opt) {
   const heroInfo = { x: 0, z: 0, face: 0, state: 'ground', busy: false };
   const combatIn = { mx: 0, my: 0, attack: false, parry: false, parryHeld: false, dodge: false };
   let heroState = 'ground';
-  let airK = 0;
   const MOUNT_T = 0.5;
   function nearHorse() {
     // só do chão (do telhado ele sobe pulando na sela, não teleportado)
@@ -583,8 +582,9 @@ export function createGame(opt) {
     heroInfo.x = state.x; heroInfo.z = state.z; heroInfo.y = mountState ? 0 : trav.pos.y; heroInfo.face = state.face;
     heroInfo.state = elevated && heroState === 'ground' ? 'roof' : heroState; heroInfo.busy = false;
     combat.update(adt, combatIn, heroInfo);
-    // golpe no ar/telhado também vale (só o combo clássico: as variações com deslocamento são para o chão)
-    if (input.attack && (heroState === 'air' || (heroState === 'ground' && elevated))) slashA.trigger(airK++ % 3);
+    // golpe no ar/telhado também vale (só o combo clássico, com buffer: as variações com deslocamento são para o chão)
+    slashA.classic = heroState === 'air' || (heroState === 'ground' && elevated);
+    if (input.attack && slashA.classic) slashA.trigger();
     if (combat.heroFace !== null && heroState === 'ground') loco.setFace(combat.heroFace);
 
     // montar: perto do cavalo no chão, ou caindo em cima da sela (pulo do telhado)

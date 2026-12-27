@@ -385,7 +385,8 @@ export function createSlash(THREE, opts = {}) {
   // golpe do passo s do combo: quem chama escolhe (variações), senão o clássico 0,1,2
   function pick(s) {
     let k = s;
-    if (S.chooser) {
+    // S.classic (no ar / no telhado): só o combo clássico 0,1,2, com o mesmo buffer e reset de sempre
+    if (S.chooser && !S.classic) {
       const c = S.chooser(s, prevPicked);
       if (typeof c === 'number' && c >= 0 && c < STRIKES.length && !STRIKES[c].counter) k = c;
     }

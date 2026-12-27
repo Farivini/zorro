@@ -29,4 +29,10 @@ button:active{background:rgba(40,52,86,.9)}
 #run[aria-pressed="true"]{color:var(--warm);border-color:#6a4a2a}
 #msg{position:absolute;inset:0;display:grid;place-items:center;text-align:center;padding:24px;color:var(--dim);font-size:14px;pointer-events:none}
 #msg.err{color:var(--warm)}
+/* v8: postura da defesa (some quando cheia) e golpe pulsando no choque de espadas */
+#posture{position:absolute;right:max(14px,env(safe-area-inset-right));bottom:calc(max(20px,env(safe-area-inset-bottom)) + 236px);width:150px;height:5px;border-radius:3px;background:rgba(40,52,86,.6);overflow:hidden}
+#posture i{display:block;height:100%;width:100%;background:var(--ink);transform-origin:left;transition:transform .12s linear}
+#posture.low i{background:var(--warm)}
+#slash.bind{animation:bind .22s ease-in-out infinite alternate}
+@keyframes bind{from{background:rgba(255,138,42,.12)}to{background:rgba(255,138,42,.55)}}
 #fps{position:absolute;left:max(12px,env(safe-area-inset-left));bottom:max(8px,env(safe-area-inset-bottom));color:var(--dim);font-size:11px}

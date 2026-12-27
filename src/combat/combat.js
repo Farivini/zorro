@@ -1,50 +1,56 @@
-// Combate com espada (v5): guardas da vila que cercam o mascarado, um ataca por vez,
-// e o jogador apara no tempo, contra-ataca ou esquiva. Só a MECÂNICA do gênero
-// (luta em ritmo com contra-ataque); desenho, poses, sons e interface são deste jogo.
+// Combate com espada (v8): guardas da vila que cercam o mascarado, um ataca por vez, e o jogador apara,
+// segura a defesa, esquiva, prende a lâmina e responde. Só a MECÂNICA do gênero (luta em ritmo com
+// resposta); desenho, poses, sinais e interface são deste jogo. Estudo em docs/estudo-combate.md.
 //
 // Contrato em docs/CONTRATO-v5.md (seção 4). ES module puro: THREE chega por parâmetro.
 //
 // Como funciona (uma luta)
-// - Os inimigos ficam parados nos pontos de spawn. Quando o herói chega a ~9 m de um deles,
-//   todos acordam, se aproximam e ficam EM VOLTA dele a 2.6–3.4 m, de frente para ele,
-//   andando de lado (postura de luta do slash.js com passinhos ligados à distância).
-// - Um DIRETOR escolhe um atacante por vez (intervalo de 0.9–1.7 s entre ataques). O atacante
-//   dá um passo para perto (~1.9 m), levanta a espada e mostra o AVISO: um "!" de faíscas
-//   laranja acima da cabeça e a lâmina dele acesa. Do começo do aviso até o impacto: ~0.55 s.
-//   Nos últimos 0.25 s a lâmina fica mais clara e solta uma estrela: é a janela de aparar.
-// - Defender (borda) dentro da janela = APARADA: faísca grande, choque de lâminas (onClash
-//   forte), o herói faz o desvio curto e o inimigo CAMBALEIA. Abre o CONTRA-ATAQUE por 0.6 s:
-//   apertar golpe nesse tempo lança o herói até o inimigo (dash) e o derruba com um golpe só
-//   (onClash com força 1 = câmera lenta curta no game).
-//   Defender fora da janela, ou segurando defender, só BLOQUEIA (faísca pequena, recua um pouco).
-// - Esquiva (borda + direção do joystick, para trás se parado): ~2 m em 0.3 s, invencível por
-//   0.25 s. Se começou até 0.3 s antes do impacto, o golpe passa no vazio, o inimigo se
-//   desequilibra e abre a mesma janela de contra-ataque.
-// - Golpes normais do herói (combo de 3) acertam o inimigo mais perto na frente. A mira é
-//   assistida: ao apertar golpe, o herói vira para o inimigo mais perto dentro de ~60° e
-//   ~2.6 m e desliza um pouco até ele. 3 de vida: golpes 1 e 2 tiram 1, o 3º tira 2 e quebra
-//   a guarda. Às vezes o inimigo defende (não no 3º golpe, nem cambaleando).
-// - Inimigo derrubado cai sentado para trás, se desfaz em letras/faíscas e some. Quando todos
-//   caem, voltam 4 s depois nos spawns (para treinar).
+// - Os inimigos ficam parados nos spawns. Quando o herói chega perto, todos acordam e o CERCAM, de frente
+//   para ele, andando de lado. Cada um tem um TEMPERAMENTO (casaco vinho = agressivo, azul = cauteloso):
+//   o agressivo cerca curto, ataca com pausas curtas, gosta de combo e finta, aceita choque de lâminas e
+//   responde quando defende; o cauteloso cerca largo, recua (depois de levar, quando o herói encosta, e às
+//   vezes sai do afundo), defende mais e prefere estocada. Os dois avançam e recuam no cerco (marcha/recuo).
+// - Um DIRETOR escolhe um atacante por vez e o TIPO de ataque (sorteio com peso do temperamento, nunca o
+//   mesmo tipo duas vezes seguidas). Cada tipo tem um AVISO próprio de letras laranja:
+//     corte alto  "!"  sobre a cabeça      -> aparar, segurar ou esquivar
+//     estocada    "- - >" na cintura       -> esquiva de LADO (melhor: ele passa reto), aparar, segurar
+//     combo duplo "!!"                     -> aparar os dois (o 2º abre a resposta)
+//     finta       "~" piscando sobre o "!" -> NÃO segurar a defesa (vira batida e quebra a guarda);
+//                                             esperar a lâmina ficar BRANCA e aparar
+//   A lâmina fica laranja no aviso e quase branca na janela de aparar (0.25 s antes do impacto).
+// - Defender (borda) na janela = APARADA: faísca grande, o inimigo cambaleia e abre a RESPOSTA por 0.6 s
+//   (apertar golpe nesse tempo, ou já durante a aparada, lança o herói até ele e derruba com um golpe só).
+//   Segurar defender BLOQUEIA, mas gasta POSTURA (K.heroPosture 0..1, volta sozinha sem defender); postura
+//   zero ou batida da finta = GUARDA QUEBRADA (~0.5 s sem defesa; dá para esquivar).
+// - Esquiva (borda + direção do joystick): ~2 m, invencível 0.25 s; no tempo abre a resposta (contra estocada
+//   só se for de lado; recuar só escapa).
+// - CHOQUE DE ESPADAS: golpe do herói e golpe do inimigo no mesmo tempo prendem as lâminas (o agressivo às
+//   vezes prende de propósito). Apertar golpe rápido empurra; vencer cambaleia o inimigo com resposta longa,
+//   perder quebra a guarda. Esquivar solta.
+// - Golpes do herói variam pelo contexto (quem escolhe é este módulo, via slash.chooser e dashAttack):
+//     joystick para o inimigo  -> estocada        joystick de lado -> corte lateral daquele lado
+//     joystick para trás        -> corte recuando  inimigos dos dois lados -> giro (acerta todos em volta)
+//     inimigo a 2.6–4.8 m       -> afundo (estocada que cobre a distância)
+//     sem joystick              -> combo de 3 com variações (nunca o mesmo golpe 2x seguidas, nem a mesma
+//                                  sequência do combo anterior)
+//   O passo 3 do combo (e o corte alto encadeado) tira 2 e não pode ser defendido. Vida 3.
+// - Respostas e quedas variadas: resposta diagonal, em estocada (depois de esquivar a estocada) ou em corte
+//   alto (depois de vencer o choque); cada uma derruba de um jeito (gira e cai, ajoelha, senta para trás).
+//   O último inimigo cai em câmera lenta (onClash força 1).
 //
-// Integração no game.js (ordem dentro do update, com adt = dt já com hit-stop):
-//   const K = createCombat(THREE, { scene, mat, C, createRig, createLocomotion, createSlash,
-//     hero: { getPos, getFace, rig, slash: slashA }, spawns: world.enemySpawns, emit, glyphs: atlasInfo.named,
-//     onHeroHit, onEnemyDown, onClash, screenRight, screenUp, circles: world.circles, bounds: world.bounds,
-//     envLayer: LAYER_ENV });
-//   por quadro:
-//     slashA.update(adt);
-//     K.update(adt, { mx, my, attack, parry, parryHeld, dodge }, { x, z, face, state: heroState, busy });
-//     if (K.heroFace !== null) loco.setFace(K.heroFace);
-//     v = loco.update(adt, input, { ..., moveScale: slashA.moveScale, lunge: slashA.lunge });
-//     x += (v.vx + K.heroMove.vx) * adt; z += (v.vz + K.heroMove.vz) * adt;
-//     collide(... + K.circles());  loco.pose(rig, adt); slashA.pose(rig, adt);
-//   O golpe (game.slash()) vira input.attack = true (borda) e quem chama slashA.trigger() é o K.
-//   O dano no boneco continua no onHit do slashA (checkHit), sem mudança.
+// Integração no game.js (ordem dentro do update, com adt = dt já com hit-stop) — igual à v5:
+//   slashA.update(adt);
+//   K.update(adt, { mx, my, attack, parry, parryHeld, dodge }, { x, z, y, face, state: heroState, busy });
+//   if (K.heroFace !== null) loco.setFace(K.heroFace);
+//   v = loco.update(adt, input, { ..., moveScale: slashA.moveScale, lunge: slashA.lunge });
+//   x += (v.vx + K.heroMove.vx) * adt; z += (v.vz + K.heroMove.vz) * adt; ...
+//   O golpe (game.slash()) vira input.attack = true (borda) e quem chama slashA.trigger()/dashAttack() é o K.
+//   O dano no boneco continua no onHit do slashA (checkHit): onHit recebe o PASSO do combo (2 = forte).
 //
-// Desempenho: no máximo 4 inimigos; geometrias e materiais compartilhados entre todos
-// (createRig com matCache); troca de material (aviso da lâmina, clarão do golpe) em vez de
-// materiais por inimigo; nada é alocado por quadro; colisão por círculos; sem física.
+// Desempenho: no máximo 4 inimigos; geometrias e materiais compartilhados (createRig com matCache); troca
+// de material em vez de materiais por inimigo; nada é alocado por quadro; colisão por círculos; sem física.
+
+import { CLASSES } from '../ascii/atlas.js';
 
 export function createCombat(THREE, ctx) {
   const P = {
@@ -52,43 +58,73 @@ export function createCombat(THREE, ctx) {
     hp: 3, //                vida de cada um
     aggro: 9, //             m: herói a essa distância de um inimigo parado acorda todos
     leash: 22, //            m: herói longe disso de todos -> voltam para os spawns
-    ringMin: 2.6, ringMax: 3.4, // m: raio do cerco
     near: 4.8, //            m: abaixo disso andam em postura de luta (de frente), acima andam normal
-    strafe: 0.55, //         m/s andando de lado no cerco
     shuffleMax: 1.0, //      m/s máx. na postura
-    closeDist: 1.9, //       m: distância do golpe do inimigo
     closeSpeed: 2.8, //      m/s do passo para perto antes do golpe
-    warn: 0.55, //           s: do começo do aviso até o impacto
     parryWin: 0.25, //       s: aparar = apertar defender até isso antes do impacto
     parryLock: 0.45, //      s: apertos repetidos mais rápidos que isso não contam (sem apertar sem parar)
-    counterWin: 0.6, //      s: depois de aparar/esquivar no tempo, apertar golpe nesse tempo = contra-ataque
-    counterReach: 3.4, //    m: até onde o dash do contra-ataque vai buscar o alvo
+    counterWin: 0.6, //      s: depois de aparar/esquivar no tempo, apertar golpe nesse tempo = resposta
+    counterWinLong: 0.85, // s: idem depois de esquiva lateral na estocada ou de vencer o choque
+    counterReach: 3.4, //    m: até onde o dash da resposta vai buscar o alvo
     dodgeDist: 2.0, //       m
     dodgeInv: 0.25, //       s de invencibilidade
-    dodgePerfect: 0.3, //    s: esquiva começada até isso antes do impacto abre o contra-ataque
+    dodgePerfect: 0.3, //    s: esquiva começada até isso antes do impacto abre a resposta
     staggerT: 1.0, //        s cambaleando
-    gap: [0.9, 1.7], //      s entre um ataque e o próximo
+    gap: [0.9, 1.7], //      s entre um ataque e o próximo (vezes o temperamento de quem atacou)
     firstGap: 1.1, //        s até o primeiro ataque depois de acordar
     heroReach: 2.4, //       m: alcance do golpe normal do herói
+    thrustReach: 2.9, //     m: alcance da estocada do herói
     heroCone: 0.3, //        cos do cone do golpe normal (~72°)
     assistRange: 2.6, //     m: mira assistida
     assistCone: 0.5, //      cos 60°
     assistStop: 1.55, //     m: desliza até essa distância do alvo
-    blockChance: 0.3, //     chance do inimigo defender um golpe normal (1º e 2º)
-    enemyReach: 2.6, //      m: alcance do golpe do inimigo
-    enemyCone: 0.25, //      cos do cone do golpe do inimigo
+    lungeMin: 2.6, lungeMax: 4.8, // m: afundo para alvo nessa distância
+    spinR: 2.8, //           m: raio do giro
+    spinCD: 2.5, //          s entre um giro e outro
     respawn: 4.0, //         s depois de todos caírem
     heroDmg: 1, //           dano no herói por golpe levado
     sepEnemy: 0.95, //       m entre inimigos
     sepHero: 1.0, //         m entre inimigo e herói
     bodyR: 0.45, //          raio de colisão do inimigo para o game (somado ao do herói no game)
+    // v8
+    doubleGap: 0.22, //      s: do 1º contato do combo duplo até começar o 2º golpe
+    feintPause: 0.4, //      s: da finta (meio golpe) até o impacto de verdade
+    riposteWarn: 0.42, //    s: aviso da resposta do inimigo depois de defender o herói
+    postureRegen: 0.2, //    por s, depois de postureDelay sem bloquear
+    postureDelay: 1.2, //    s
+    brokenT: 0.5, //         s de guarda quebrada (sem defender nem golpear)
+    brokenDodge: 0.2, //     s: depois disso já pode esquivar com a guarda quebrada
+    bindMax: 1.8, //         s: choque de espadas dura no máximo isso
+    bindPress: 0.2, //       quanto cada aperto de golpe empurra (vence em 1)
+    bindSpace: 1.35, //      m entre herói e inimigo com as lâminas presas
+    bindWindow: 0.16, //     s: golpe do herói e do inimigo com impactos até isso de diferença = choque
+    forceAtk: null, //       só testes: força o tipo de ataque do inimigo
   };
   if (ctx.params) Object.assign(P, ctx.params);
+
+  // ataques do inimigo (cada um com aviso, distância, alcance e custo de postura no bloqueio)
+  const ATK = {
+    alto: { warn: 0.55, close: 1.9, reach: 2.6, cone: 0.25, cost: 0.34 },
+    estocada: { warn: 0.62, close: 2.55, reach: 3.3, cone: 0.55, cost: 0.25 },
+    duplo: { warn: 0.55, close: 1.9, reach: 2.6, cone: 0.25, cost: 0.22 },
+    finta: { warn: 0.55, close: 1.9, reach: 2.6, cone: 0.25, cost: 0.34 },
+  };
+  const ATK_TYPES = ['alto', 'estocada', 'duplo', 'finta'];
+  // temperamentos: pesos dos ataques, cerco, pausa, chance de defender/prender/responder/recuar
+  const TEMPERS = {
+    agressivo: { ring: [2.3, 2.9], gap: 0.75, w: [3, 1.2, 3, 2], block: 0.22, bind: 0.3, riposte: 0.55, retreat: 0, evade: 0,
+      strafe: 0.65, press: 0.35, drift: 0.55 },
+    cauteloso: { ring: [3.0, 3.7], gap: 1.25, w: [2, 3, 1, 1.2], block: 0.45, bind: 0.06, riposte: 0.35, retreat: 0.6, evade: 0.35,
+      strafe: 0.5, press: 0, drift: 0.4 },
+  };
+  const ttls = ctx.tempers || ['agressivo', 'cauteloso'];
 
   const scene = ctx.scene;
   const hero = ctx.hero;
   const HS = hero.slash;
   const GL = ctx.glyphs || {};
+  const FLAT = CLASSES.flat();
+  const G_GT = FLAT.indexOf('>'), G_LT = FLAT.indexOf('<');
   const emitFn = ctx.emit || (() => {});
   const noop = () => {};
   const onHeroHit = ctx.onHeroHit || noop, onEnemyDown = ctx.onEnemyDown || noop, onClash = ctx.onClash || noop;
@@ -106,6 +142,15 @@ export function createCombat(THREE, ctx) {
     t = Math.imul(t ^ (t >>> 15), t | 1);
     t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
     return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  }
+  // sorteio com pesos (w[i] = 0 tira a opção); sem alocar
+  function pickW(w, n) {
+    let sum = 0;
+    for (let i = 0; i < n; i++) sum += w[i];
+    if (sum <= 0) return 0;
+    let r = rnd() * sum;
+    for (let i = 0; i < n; i++) { r -= w[i]; if (r < 0) return i; }
+    return n - 1;
   }
   const wrapA = (a) => { while (a > Math.PI) a -= 2 * Math.PI; while (a < -Math.PI) a += 2 * Math.PI; return a; };
   const clamp = (x, a, b) => (x < a ? a : x > b ? b : x);
@@ -137,6 +182,8 @@ export function createCombat(THREE, ctx) {
   const enemies = [];
   for (let i = 0; i < spawns.length; i++) {
     const look = LOOKS[i % LOOKS.length];
+    const tname = ttls[i % ttls.length];
+    const tp = typeof tname === 'object' ? Object.assign({}, TEMPERS.agressivo, tname) : TEMPERS[tname] || TEMPERS.agressivo; // objeto: só testes
     const rig = ctx.createRig(THREE, ctx.mat, C, { look, matCache: cache });
     const loco = ctx.createLocomotion(THREE, { walkSpeed: 1.35, runSpeed: 3.6 });
     loco.params.hatW = 24;
@@ -151,15 +198,20 @@ export function createCombat(THREE, ctx) {
       scene.add(blob);
     }
     const sx = spawns[i].x, sz = spawns[i].z;
+    const R0 = tp.ring[0] + (tp.ring[1] - tp.ring[0]) * ((i * 0.37) % 1);
     enemies.push({
-      i, rig, root: rig.root, loco, slash, blob, look: look.name,
+      i, rig, root: rig.root, loco, slash, blob, look: look.name, temper: typeof tname === 'string' ? tname : 'teste', T: tp,
       spawn: { x: sx, z: sz },
       alive: true, hp: P.hp, x: sx, z: sz, face: 0, state: 'idle', t: 0,
-      R: P.ringMin + (P.ringMax - P.ringMin) * ((i * 0.37) % 1), // raio próprio no cerco
+      R: R0, Rgoal: R0, Rt: 1 + i * 0.6, //       raio do cerco (muda: marcha e recuo)
       strafeDir: i % 2 ? 1 : -1, strafeT: 1.5 + i * 0.7,
       vx: 0, vz: 0, //            velocidade da postura (mundo, suavizada)
-      atkK: 0, impactAt: 0, hot: false, hitsSeen: 0,
-      flashT: 0, warnClock: 0, blockRow: 0, dIdx: 0,
+      atk: 'alto', A: ATK.alto, seq0: 0, seq1: 1, seqI: 0, pending: false, nextTrig: 0,
+      windDur: 0, warnDur: 0.55, fakeAt: 0, fakeDone: false,
+      impactAt: 0, hot: false, hitsSeen: 0, lastK: -1,
+      flashT: 0, warnClock: 0, warnN: 0, blockRow: 0, dIdx: 0,
+      counterHint: 0, //          resposta que o herói vai usar contra ele (3, 7, 8)
+      riposteAt: -1, retreatCD: 0, retreatV: 2.3, retreatT: 0.45, deathV: 0,
       inp: { mx: 0, my: 0, run: false },
     });
   }
@@ -167,27 +219,41 @@ export function createCombat(THREE, ctx) {
 
   // ---------- estado da luta ----------
   let now = 0;
-  let engaged = false;
+  let engaged = false, fightAttacks = 0, lastAtkType = -1;
   let attacker = null, nextAttackAt = 0, lastAttacker = null;
-  let parryT = -1e9, parryPressT = -1e9, dodgeT = -1e9, attackBuf = -1e9;
-  let counterE = null, counterUntil = -1e9, counterTarget = null;
+  let parryT = -1e9, parryPressT = -1e9, dodgeT = -1e9, attackBuf = -1e9, atkMx = 0, atkMy = 0;
+  let dodgeDx = 0, dodgeDz = 0;
+  let counterE = null, counterUntil = -1e9, counterTarget = null, lastCounterK = -1, lastDeath = -1;
   let heroHitsSeen = HS.hits || 0;
   let faceGoal = null, faceCur = 0, faceHoldUntil = 0, faceTrack = null;
   let assistUntil = 0, assistVx = 0, assistVz = 0;
   let respawnAt = -1;
   let hx = 0, hz = 0, hy = 0, hface = 0, heroOk = true;
+  // v8: postura, guarda quebrada, choque de espadas, giro, escolha dos golpes do herói
+  let posture = 1, lastBlockT = -1e9, brokenUntil = -1e9, postureFxClock = 0;
+  let bindE = null, bindT = 0, bindBar = 0, bindFxClock = 0;
+  let spinOn = false, spinBase = 0, lastSpinT = -1e9;
+  let dashTarget = null;
+  let intentK = 0, intentSide = 0, intentT = -1e9; // 0 nada, 1 estocada, 2 lateral, 3 giro
+  const comboSeq = [-1, -1, -1], lastCombo = [-1, -1, -1];
 
   const K = {
     params: P,
     enemies,
     alive: enemies.length,
-    heroMove: { vx: 0, vz: 0 }, // m/s extra do herói neste quadro (esquiva, dash, recuo, mira)
+    heroMove: { vx: 0, vz: 0 }, // m/s extra do herói neste quadro (esquiva, dash, recuo, mira, choque)
     heroFace: null, //            yaw para o game pôr no herói (loco.setFace) ou null
-    heroAction: null, //          'parry' | 'dodge' | 'counter' | 'hit' | null
+    heroAction: null, //          'parry' | 'dodge' | 'counter' | 'hit' | v8: 'bind' | 'broken' | 'attack' | null
     heroInvincible: false,
     engaged: false,
     attacker: -1, //              índice do inimigo atacando, -1 se nenhum
-    counterOpen: false, //        janela de contra-ataque aberta agora
+    attackType: null, //          v8: tipo do ataque em curso ('alto' | 'estocada' | 'duplo' | 'finta') ou null
+    counterOpen: false, //        janela de resposta aberta agora
+    // v8 (para HUD opcional no game/main; o jogo já mostra tudo em letras na cena)
+    heroPosture: 1, //            0..1: postura da defesa segurada
+    heroBroken: false, //         guarda quebrada agora
+    bindActive: false, //         lâminas presas agora (apertar golpe rápido)
+    bindBar: 0, //                -1..1: quem está vencendo o choque (1 = herói vence)
   };
 
   // ---------- faíscas ----------
@@ -216,12 +282,12 @@ export function createCombat(THREE, ctx) {
     faceGoal = a;
     faceHoldUntil = Math.max(faceHoldUntil, now + (hold || 0.25));
   }
-  function nearestEnemy(maxD, dirx, dirz, cone) {
+  function nearestEnemy(maxD, dirx, dirz, cone, minD) {
     let best = null, bd = maxD;
     for (const e of enemies) {
       if (!e.alive) continue;
       const dx = e.x - hx, dz = e.z - hz, d = Math.hypot(dx, dz);
-      if (d > bd || d < 1e-4) continue;
+      if (d > bd || d < (minD || 1e-4)) continue;
       if (dirx !== undefined && (dx * dirx + dz * dirz) / d < cone) continue;
       best = e; bd = d;
     }
@@ -238,24 +304,46 @@ export function createCombat(THREE, ctx) {
     if (attacker === e) {
       attacker = null;
       lastAttacker = e;
-      nextAttackAt = now + P.gap[0] + rnd() * (P.gap[1] - P.gap[0]) + (extra || 0);
+      nextAttackAt = now + (P.gap[0] + rnd() * (P.gap[1] - P.gap[0])) * e.T.gap + (extra || 0);
     }
     setBlade(e, e.rig.bladeMat);
-    e.hot = false;
+    e.hot = false; e.pending = false;
   }
-  function openCounter(e) {
+  function openCounter(e, hint, long) {
     counterE = e;
-    counterUntil = now + P.counterWin;
+    counterUntil = now + (long ? P.counterWinLong : P.counterWin);
+    e.counterHint = hint || 0;
     ev('janela', e.i);
+  }
+  function guarding() {
+    const a = HS.action;
+    return a === 'guard' || a === 'block' || a === 'deflect' || HS.guardHeld;
+  }
+  // guarda quebrada (postura zero, batida da finta ou choque perdido)
+  function breakGuard(fx, fz, why) {
+    posture = 0; lastBlockT = now;
+    brokenUntil = now + P.brokenT;
+    HS.guardHeld = false;
+    HS.guardBreak(fx, fz, hface);
+    faceGoal = null;
+    const cx = hx + fx * 0.5, cz = hz + fz * 0.5;
+    for (let k = 0; k < 8; k++) {
+      const a = rnd() * Math.PI * 2;
+      spark(cx, 1.5, cz, Math.cos(a) * 2.2, 1 + rnd() * 2, Math.sin(a) * 2.2, 0.45, 0.3, 1.0, 0.45, 0.12, k & 1 ? GL.slash : GL.back, 1);
+    }
+    onClash(cx, 1.5, cz, 0.5);
+    ev('guarda-quebrou', why);
   }
 
   // ---------- o herói ----------
   function heroInput(input) {
-    HS.guardHeld = heroOk && !!input.parryHeld;
-    if (input.attack) attackBuf = now;
+    const broken = now < brokenUntil;
+    HS.guardHeld = heroOk && !!input.parryHeld && !broken && !bindE;
+    if (bindE) { bindInput(input); return; }
+    if (input.attack) { attackBuf = now; atkMx = input.mx || 0; atkMy = input.my || 0; }
     if (!heroOk) return;
     const act = HS.action;
-    if (input.parry) {
+    if (input.parry && !broken) {
       // aperto que conta para o tempo da aparada (apertar sem parar não vale)
       if (now - parryPressT > P.parryLock) parryT = now;
       parryPressT = now;
@@ -265,177 +353,452 @@ export function createCombat(THREE, ctx) {
         if (t) faceTo(t.x, t.z, 0.35);
       }
     }
-    if (input.dodge && !HS.counterActive && !(act === 'dodge' && HS.actionT < 0.28)) {
+    if (input.dodge && !HS.counterActive && !(act === 'dodge' && HS.actionT < 0.28) && !(broken && HS.actionT < P.brokenDodge)) {
       const mx = input.mx || 0, my = input.my || 0;
       let dx, dz;
       if (Math.hypot(mx, my) > 0.2) { dx = sRight.x * mx + sUp.x * my; dz = sRight.z * mx + sUp.z * my; }
       else { dx = -Math.sin(hface); dz = -Math.cos(hface); }
+      const n = Math.hypot(dx, dz) || 1;
+      dodgeDx = dx / n; dodgeDz = dz / n;
       HS.dodge(dx, dz, hface, P.dodgeDist);
       dodgeT = now;
       faceGoal = null;
       ev('esquiva', dx.toFixed(2), dz.toFixed(2));
     }
+    // RESPOSTA IMEDIATA: golpe apertado durante uma aparada que ainda vai resolver (lâmina dele já branca)
+    // espera a aparada e sai como resposta, em vez de virar golpe normal
+    const waitParry = !!attacker && attacker.hot && now - parryT <= P.parryWin && (act === 'guard' || act === 'deflect');
     // golpe (com buffer de 0.25 s: apertou na esquiva/reação, sai quando der)
-    if (now - attackBuf <= 0.25) {
+    if (now - attackBuf <= (waitParry ? 0.4 : 0.25) && !waitParry) {
       const a2 = HS.action;
-      const blocked = HS.counterActive || (a2 === 'dodge' && HS.actionT < 0.24) || (a2 === 'hit' && HS.actionT < 0.28);
+      const blocked = HS.counterActive || HS.dashing || (a2 === 'dodge' && HS.actionT < 0.24) || (a2 === 'hit' && HS.actionT < 0.28) ||
+        (a2 === 'broken' && now < brokenUntil);
       if (!blocked) {
         attackBuf = -1e9;
         if (counterE && now <= counterUntil && counterE.alive && distHero(counterE) <= P.counterReach) startCounter(counterE);
-        else normalAttack(input);
+        else normalAttack();
       }
     }
   }
+  // escolhe a resposta: depois de esquivar a estocada -> estocada; depois de vencer o choque -> corte alto;
+  // senão diagonal / corte alto / estocada sem repetir a anterior
+  const CK = [3, 8, 7], CW = [3, 2, 1.5];
+  const cw = [0, 0, 0];
   function startCounter(e) {
+    let k = e.counterHint;
+    if (k !== 7 && k !== 8) {
+      for (let i = 0; i < 3; i++) cw[i] = CK[i] === lastCounterK ? 0 : CW[i];
+      k = CK[pickW(cw, 3)];
+    }
+    lastCounterK = k;
     const dx = e.x - hx, dz = e.z - hz, d = Math.hypot(dx, dz) || 1;
-    HS.counter(dx / d, dz / d, Math.max(0, d - 1.05));
+    HS.counter(dx / d, dz / d, Math.max(0, d - 1.05), k);
     counterTarget = e;
     counterE = null; counterUntil = -1e9;
     faceTrack = e;
     faceTo(e.x, e.z, 0.5);
     if (e.state === 'stagger') e.t = Math.min(e.t, 0.3); // segura o cambaleio até o golpe chegar
-    ev('contra', e.i, d.toFixed(2));
+    ev('contra', e.i, HS.strikeNames[k]);
+    ev('golpe', HS.strikeNames[k]);
   }
-  function normalAttack(input) {
-    // direção da mira: joystick se apontado, senão a frente do herói
-    const mx = input.mx || 0, my = input.my || 0;
-    let ax = Math.sin(hface), az = Math.cos(hface);
-    if (Math.hypot(mx, my) > 0.3) {
-      ax = sRight.x * mx + sUp.x * my; az = sRight.z * mx + sUp.z * my;
-      const n = Math.hypot(ax, az); ax /= n; az /= n;
+  // direção do joystick no mundo (normalizada) ou null
+  let jx = 0, jz = 0;
+  function stickDir(mx, my) {
+    if (Math.hypot(mx, my) <= 0.5) return false;
+    jx = sRight.x * mx + sUp.x * my; jz = sRight.z * mx + sUp.z * my;
+    const n = Math.hypot(jx, jz) || 1; jx /= n; jz /= n;
+    return true;
+  }
+  // inimigos dos dois lados (a até 2.8 m, em direções quase opostas): o giro vale a pena
+  function surrounded() {
+    for (let a = 0; a < enemies.length; a++) {
+      const e = enemies[a];
+      if (!e.alive) continue;
+      const ax = e.x - hx, az = e.z - hz, ad = Math.hypot(ax, az);
+      if (ad > 2.8 || ad < 1e-3) continue;
+      for (let b = a + 1; b < enemies.length; b++) {
+        const o = enemies[b];
+        if (!o.alive) continue;
+        const bx = o.x - hx, bz = o.z - hz, bd = Math.hypot(bx, bz);
+        if (bd > 2.8 || bd < 1e-3) continue;
+        if ((ax * bx + az * bz) / (ad * bd) < -0.3) return true;
+      }
     }
-    const t = nearestEnemy(P.assistRange, ax, az, P.assistCone);
+    return false;
+  }
+  function normalAttack() {
+    // direção da mira: joystick se apontado, senão a frente do herói
+    const fx = Math.sin(hface), fz = Math.cos(hface);
+    const hasStick = stickDir(atkMx, atkMy);
+    let ax = fx, az = fz;
+    if (hasStick) { ax = jx; az = jz; }
+    let t = nearestEnemy(P.assistRange, ax, az, P.assistCone);
+    if (!t && hasStick) t = nearestEnemy(P.assistRange, fx, fz, P.assistCone); // joystick de lado: mantém o alvo da frente
+    if (!t) t = nearestEnemy(2.2); // alguém colado fora da mira: vira para ele
+    intentK = 0; intentSide = 0; intentT = now;
+    // AFUNDO: ninguém perto na mira, mas alguém a 2.6–4.8 m: estocada que cobre a distância
+    if (!t && !HS.active) {
+      const far = nearestEnemy(P.lungeMax, ax, az, 0.75, P.lungeMin - 0.2);
+      if (far) {
+        const dx = far.x - hx, dz = far.z - hz, d = Math.hypot(dx, dz);
+        HS.dashAttack(4, dx / d, dz / d, d - 1.25, 0);
+        dashTarget = far;
+        faceTo(far.x, far.z, 0.45);
+        comboSeq[0] = 4; comboSeq[1] = comboSeq[2] = -1;
+        ev('golpe', 'afundo');
+        // o cauteloso às vezes sai da medida recuando (o afundo passa no vazio)
+        if (far.T.evade > 0 && (far.state === 'circle' || far.state === 'recover') && rnd() < far.T.evade) startRetreat(far, 3.4, 0.5);
+        return;
+      }
+    }
     if (t) {
       faceTo(t.x, t.z, 0.3);
       const dx = t.x - hx, dz = t.z - hz, d = Math.hypot(dx, dz);
+      const tx = dx / d, tz = dz / d;
+      if (hasStick) {
+        const rel = jx * tx + jz * tz;
+        if (rel > 0.72) intentK = 1; //                                     para o inimigo: estocada
+        else if (rel > -0.5) { intentK = 2; intentSide = jx * tz - jz * tx; } // de lado: corte daquele lado
+        else if (!HS.active) {
+          // para trás: corte recuando (passo atrás cortando; volta para a medida)
+          const k = rnd() < 0.5 ? 1 : 0;
+          HS.dashAttack(k, -tx, -tz, 0.6, 1);
+          comboSeq[0] = k; comboSeq[1] = comboSeq[2] = -1;
+          ev('golpe', 'recuando');
+          return;
+        }
+      }
+      if (intentK === 0 && now - lastSpinT > P.spinCD && surrounded()) intentK = 3;
+      // cada golpe começa sem resto do deslizamento anterior (senão o passo de lado vai somando)
+      assistVx = 0; assistVz = 0; assistUntil = 0;
       if (d > P.assistStop + 0.05) {
         const go = Math.min(d - P.assistStop, 1.0), T = 0.14;
-        assistVx = (dx / d) * go / T; assistVz = (dz / d) * go / T; assistUntil = now + T;
+        assistVx = tx * go / T; assistVz = tz * go / T; assistUntil = now + T;
       }
+      // passo de lado junto com o corte lateral
+      if (intentK === 2) { assistVx += jx * 2.2; assistVz += jz * 2.2; assistUntil = now + 0.16; }
     }
     HS.trigger();
   }
-  function heroContact(kind) {
+  // HS.chooser: golpe de cada passo do combo. Intenção do último aperto (joystick/cerco) primeiro, senão
+  // sorteio controlado: nunca o mesmo golpe 2x seguidas, e o combo não repete a sequência do anterior.
+  const POOL_K = [[0, 6, 4], [1, 0, 4], [2, 6, 2]];
+  const POOL_W = [[3, 2, 2], [3, 1.5, 1.2], [3, 2.5, 0]];
+  const pw = [0, 0, 0];
+  function chooseStrike(step, prev) {
+    if (step === 0) { lastCombo[0] = comboSeq[0]; lastCombo[1] = comboSeq[1]; lastCombo[2] = comboSeq[2]; comboSeq[0] = comboSeq[1] = comboSeq[2] = -1; }
+    let k = -1;
+    const fresh = now - intentT < 0.6;
+    if (fresh && intentK === 3 && now - lastSpinT > P.spinCD) { k = 5; lastSpinT = now; }
+    else if (fresh && intentK === 1) k = prev === 4 ? 6 : 4;
+    else if (fresh && intentK === 2) { k = intentSide > 0 ? 0 : 1; if (k === prev) k = k === 0 ? 1 : 0; }
+    if (k < 0) {
+      const s = step > 2 ? 2 : step, ks = POOL_K[s], ws = POOL_W[s];
+      for (let i = 0; i < 3; i++) {
+        let w = ks[i] === prev ? 0 : ws[i];
+        // mesma sequência do combo anterior até aqui: quase não repete
+        if (w > 0 && step >= 1 && lastCombo[0] === comboSeq[0] && (step === 1 || lastCombo[1] === comboSeq[1]) && lastCombo[step] === ks[i]) w *= 0.15;
+        pw[i] = w;
+      }
+      k = ks[pickW(pw, 3)];
+    }
+    if (step <= 2) comboSeq[step] = k;
+    ev('golpe', HS.strikeNames[k], step);
+    return k;
+  }
+  HS.chooser = chooseStrike;
+
+  function heroContact(kind, stp) {
     // guardas ficam no chão: golpe dado de cima de um telhado (ou alto no pulo) não alcança
-    if (hy > 0.6) { if (kind === 3) counterTarget = null; return; }
-    if (kind === 3) {
+    if (hy > 0.6) { counterTarget = null; dashTarget = null; return; }
+    const st = HS.strikes[kind] || HS.strikes[0];
+    if (st.counter) {
       const e = counterTarget;
       counterTarget = null;
-      if (e && e.alive && distHero(e) <= 2.7) { killEnemy(e, true); return; }
+      if (e && e.alive && distHero(e) <= 2.7) { killEnemy(e, true, kind === 7 ? 1 : kind === 8 ? 0 : 2); return; }
     }
+    if (st.spin) {
+      // giro: todos em volta
+      let n = 0;
+      for (const e of enemies) if (e.alive && distHero(e) <= P.spinR) { struck(e, kind, 2); n++; }
+      ev('giro-acertou', n);
+      return;
+    }
+    const reach = st.thrust ? P.thrustReach : stp === 3 ? 2.8 : P.heroReach;
     const fx = Math.sin(hface), fz = Math.cos(hface);
-    let best = null, bd = P.heroReach;
+    let best = null, bd = reach;
     for (const e of enemies) {
       if (!e.alive) continue;
       const dx = e.x - hx, dz = e.z - hz, d = Math.hypot(dx, dz);
       if (d > bd || (d > 0.3 && (dx * fx + dz * fz) / d < P.heroCone)) continue;
       best = e; bd = d;
     }
-    if (best) struck(best, kind);
-  }
-  // inimigo levou um golpe normal do herói
-  function struck(e, kind) {
-    const dx = hx - e.x, dz = hz - e.z, d = Math.hypot(dx, dz) || 1, fx = dx / d, fz = dz / d;
-    const px = e.x + fx * 0.35, pz = e.z + fz * 0.35, py = 1.25;
-    const canBlock = (e.state === 'circle' || e.state === 'recover' || e.state === 'approach' || e.state === 'block') && kind !== 2;
-    if (canBlock && rnd() < P.blockChance + 0.12 * e.blockRow) {
-      e.blockRow = 0;
-      e.face = Math.atan2(dx, dz); e.loco.setFace(e.face);
-      e.slash.parry(); e.slash.deflect(false, fx, fz);
-      e.state = 'block'; e.t = 0;
-      burst(px, py + 0.15, pz, 10, 0.7, true);
-      clashMark(px, py + 0.15, pz, 0.5);
-      onClash(px, py + 0.15, pz, 0.25);
-      ev('inimigo-defende', e.i);
+    dashTarget = null;
+    if (!best) return;
+    // golpe dos dois no mesmo tempo: as lâminas se prendem
+    if (best === attacker && (best.state === 'strike' || best.state === 'windup') && Math.abs(best.impactAt - now) < P.bindWindow) {
+      startBind(best, 'tempo');
       return;
     }
+    struck(best, kind, stp);
+  }
+  // inimigo levou um golpe do herói (kind = golpe, stp = passo do combo)
+  function struck(e, kind, stp) {
+    const dx = hx - e.x, dz = hz - e.z, d = Math.hypot(dx, dz) || 1, fx = dx / d, fz = dz / d;
+    const px = e.x + fx * 0.35, pz = e.z + fz * 0.35, py = 1.25;
+    const st = HS.strikes[kind] || HS.strikes[0];
+    const heavy = stp === 2 || (st.heavy && stp >= 1);
+    const canBlock = (e.state === 'circle' || e.state === 'recover' || e.state === 'approach' || e.state === 'block' || e.state === 'retreat') && !heavy;
+    if (canBlock && !st.spin && stp !== 3) {
+      // o agressivo às vezes prende a lâmina de propósito (choque); senão pode defender
+      if (e.T.bind > 0 && rnd() < e.T.bind * 0.5 && !bindE && !attacker) { startBind(e, 'aceitou'); return; }
+      if (rnd() < (e.T.block + 0.12 * e.blockRow) * (st.thrust ? 0.6 : 1)) {
+        e.blockRow = 0;
+        e.face = Math.atan2(dx, dz); e.loco.setFace(e.face);
+        e.slash.parry(); e.slash.deflect(false, fx, fz);
+        e.state = 'block'; e.t = 0;
+        burst(px, py + 0.15, pz, 10, 0.7, true);
+        clashMark(px, py + 0.15, pz, 0.5);
+        onClash(px, py + 0.15, pz, 0.25);
+        ev('inimigo-defende', e.i);
+        // troca de golpes: defendeu e responde logo (aviso curto)
+        if (!attacker && !bindE && rnd() < e.T.riposte) e.riposteAt = now + 0.22;
+        return;
+      }
+    }
     e.blockRow++;
-    e.hp -= kind === 2 ? 2 : 1;
-    burst(px, py, pz, kind === 2 ? 30 : 20, kind === 2 ? 1.3 : 1.0, false);
+    e.riposteAt = -1;
+    e.hp -= heavy ? 2 : 1;
+    burst(px, py, pz, heavy ? 30 : 20, heavy ? 1.3 : 1.0, false);
     e.flashT = 0.1;
     if (attacker === e) endAttack(e, 0.3);
     if (counterE === e) { counterE = null; counterUntil = -1e9; }
-    if (e.hp <= 0) { killEnemy(e, false); return; }
-    onClash(px, py, pz, kind === 2 ? 0.6 : 0.45);
-    e.slash.hitReact(fx, fz, e.face, kind === 2 ? 1.3 : 1);
+    if (e.hp <= 0) {
+      let v = (rnd() * 3) | 0;
+      if (v === lastDeath) v = (v + 1) % 3;
+      killEnemy(e, false, v);
+      return;
+    }
+    onClash(px, py, pz, heavy ? 0.6 : 0.45);
+    e.slash.hitReact(fx, fz, e.face, heavy ? 1.3 : 1);
     e.state = 'hit'; e.t = 0;
     ev('acerto', e.i, e.hp);
   }
-  function killEnemy(e, counter) {
+  const DEATH = ['senta', 'ajoelha', 'gira'];
+  function killEnemy(e, counter, variant) {
     const dx = hx - e.x, dz = hz - e.z, d = Math.hypot(dx, dz) || 1, fx = dx / d, fz = dz / d;
     const px = e.x + fx * 0.3, pz = e.z + fz * 0.3;
+    if (bindE === e) releaseBind();
     e.alive = false; e.hp = 0;
     e.state = 'down'; e.t = 0;
     e.flashT = 0.12;
+    e.riposteAt = -1;
+    e.deathV = variant;
+    lastDeath = variant;
     e.slash.setStance(0, 0, 0);
-    e.slash.down(fx, fz, e.face);
+    e.slash.down(fx, fz, e.face, variant);
     if (attacker === e) endAttack(e, 0.6);
     if (counterE === e) { counterE = null; counterUntil = -1e9; }
-    burst(px, 1.3, pz, counter ? 44 : 32, counter ? 1.6 : 1.3, counter);
-    onClash(px, 1.3, pz, counter ? 1.0 : 0.7);
     K.alive--;
+    burst(px, 1.3, pz, counter ? 44 : 32, counter ? 1.6 : 1.3, counter);
+    // finalização: resposta ou ÚLTIMO inimigo = câmera lenta curta no game (força 1)
+    onClash(px, 1.3, pz, counter || K.alive <= 0 ? 1.0 : 0.7);
     onEnemyDown(e.i);
-    ev(counter ? 'derrubou-contra' : 'derrubou', e.i);
+    ev(counter ? 'derrubou-contra' : 'derrubou', e.i, DEATH[variant]);
   }
 
-  // golpe do inimigo chegou no tempo do impacto
+  // ---------- choque de espadas ----------
+  function startBind(e, why) {
+    if (attacker === e) { attacker = null; lastAttacker = e; }
+    setBlade(e, e.rig.bladeMat); e.hot = false; e.pending = false; e.riposteAt = -1;
+    bindE = e; bindT = 0; bindBar = 0; bindFxClock = 0;
+    e.state = 'bind'; e.t = 0;
+    e.slash.bindHeld = true; e.slash.bind();
+    HS.guardHeld = false;
+    HS.bindHeld = true; HS.bind();
+    counterE = null; counterUntil = -1e9; counterTarget = null; dashTarget = null;
+    faceTo(e.x, e.z, 0.4);
+    const mx = (hx + e.x) / 2, mz = (hz + e.z) / 2;
+    burst(mx, 1.9, mz, 24, 1.1, true);
+    clashMark(mx, 1.9, mz, 0.9);
+    onClash(mx, 1.9, mz, 0.6);
+    ev('choque', e.i, why);
+  }
+  function releaseBind() {
+    const e = bindE;
+    if (!e) return;
+    bindE = null;
+    e.slash.bindHeld = false; e.slash.bindPush = 0;
+    HS.bindHeld = false; HS.bindPush = 0;
+  }
+  function bindInput(input) {
+    if (input.dodge && heroOk) {
+      // esquivar solta as lâminas (sem vencedor)
+      const e = bindE;
+      releaseBind();
+      e.state = 'recover'; e.t = 0;
+      ev('choque-solto', e.i);
+      // a esquiva sai no mesmo quadro
+      const mx = input.mx || 0, my = input.my || 0;
+      let dx, dz;
+      if (Math.hypot(mx, my) > 0.2) { dx = sRight.x * mx + sUp.x * my; dz = sRight.z * mx + sUp.z * my; }
+      else { dx = -Math.sin(hface); dz = -Math.cos(hface); }
+      const n = Math.hypot(dx, dz) || 1;
+      dodgeDx = dx / n; dodgeDz = dz / n;
+      HS.dodge(dx, dz, hface, P.dodgeDist);
+      dodgeT = now;
+      return;
+    }
+    if (input.attack) {
+      bindBar += P.bindPress;
+      const e = bindE, mx = (hx + e.x) / 2, mz = (hz + e.z) / 2;
+      burst(mx, 1.9, mz, 5, 0.6, true);
+      ev('empurra', bindBar.toFixed(2));
+    }
+  }
+  function bindUpdate(dt) {
+    const e = bindE;
+    if (!e) return;
+    bindT += dt;
+    bindBar -= e.T.drift * dt;
+    const dx = e.x - hx, dz = e.z - hz, d = Math.hypot(dx, dz) || 1, fx = dx / d, fz = dz / d; // herói -> inimigo
+    if (!heroOk || !e.alive) { releaseBind(); e.state = 'recover'; e.t = 0; ev('choque-solto', e.i); return; }
+    HS.bindPush = clamp(bindBar, -1, 1); e.slash.bindPush = -HS.bindPush;
+    faceGoal = Math.atan2(dx, dz); faceHoldUntil = now + 0.2;
+    // distância das lâminas presas (quem vence empurra o outro um pouco)
+    const want = P.bindSpace + 0.2 * HS.bindPush, k = 1 - Math.exp(-10 * dt);
+    const nd = d + (want - d) * k;
+    e.x = hx + fx * nd; e.z = hz + fz * nd;
+    // faíscas no cruzamento, por tempo (mais fortes perto do fim)
+    bindFxClock -= dt;
+    if (bindFxClock <= 0) {
+      bindFxClock += 0.07;
+      if (bindFxClock < 0) bindFxClock = 0;
+      const mx = hx + fx * nd * 0.5, mz = hz + fz * nd * 0.5, a = rnd() * Math.PI * 2, pw = 0.5 + 0.5 * Math.abs(bindBar);
+      spark(mx, 1.95, mz, Math.cos(a) * 1.6 * pw, 0.6 + rnd() * 1.5, Math.sin(a) * 1.6 * pw, 0.3, 0.2, 1.0, 0.75, 0.35, rnd() < 0.5 ? GL.star : GL.plus, 1);
+    }
+    if (bindBar >= 1) {
+      // venceu: empurra a lâmina dele para fora, ele cambaleia e abre resposta longa (em corte alto)
+      releaseBind();
+      e.slash.stagger(-fx, -fz, e.face, 1.2);
+      e.state = 'stagger'; e.t = -0.2;
+      HS.deflect(true, fx, fz);
+      const mx = hx + fx * nd * 0.5, mz = hz + fz * nd * 0.5;
+      burst(mx, 1.9, mz, 36, 1.4, true);
+      clashMark(mx, 1.9, mz, 1.0);
+      onClash(mx, 1.9, mz, 0.8);
+      openCounter(e, 8, true);
+      ev('choque-venceu', e.i, bindT.toFixed(2));
+    } else if (bindBar <= -1 || bindT >= P.bindMax) {
+      // perdeu: a guarda dele vence, a do herói quebra
+      releaseBind();
+      e.state = 'recover'; e.t = 0;
+      breakGuard(fx, fz, 'choque');
+      nextAttackAt = Math.min(nextAttackAt, now + (e.T.press > 0 ? 0.3 : 0.9));
+      ev('choque-perdeu', e.i, bindT.toFixed(2));
+    }
+  }
+
+  // golpe do inimigo chegou no tempo do impacto. Devolve true se o ataque CONTINUA (1º golpe do duplo).
   function resolveAttack(e) {
+    const A = e.A;
+    const last = !(e.atk === 'duplo' && e.seqI === 0);
     const dx = e.x - hx, dz = e.z - hz, d = Math.hypot(dx, dz) || 1, fx = dx / d, fz = dz / d; // do herói para o inimigo
     const ex = Math.sin(e.face), ez = Math.cos(e.face);
-    const inFront = d < P.enemyReach && -(ex * fx + ez * fz) > P.enemyCone;
-    const cx = hx + fx * 0.6, cz = hz + fz * 0.6, cy = 1.45; // ponto do choque de lâminas
+    const inFront = d < A.reach && -(ex * fx + ez * fz) > A.cone;
+    const cx = hx + fx * 0.6, cz = hz + fz * 0.6, cy = e.atk === 'estocada' ? 1.2 : 1.45; // ponto do choque de lâminas
     const inv = now - dodgeT < P.dodgeInv || HS.counterActive;
-    const guarding = HS.action === 'guard' || HS.action === 'block' || HS.action === 'deflect';
     // esquiva no tempo vale mesmo que ela já tenha tirado o herói do alcance
-    const dodgedInTime = now - dodgeT <= P.dodgePerfect && !HS.counterActive && heroOk && d < P.enemyReach + P.dodgeDist + 0.6;
+    const dodgedInTime = now - dodgeT <= P.dodgePerfect && !HS.counterActive && heroOk && d < A.reach + P.dodgeDist + 0.6;
+    const broken = now < brokenUntil;
     if ((!inFront || !heroOk) && !dodgedInTime) {
       ev('vazio', e.i);
       endAttack(e);
-      e.state = 'recover'; e.t = 0;
-    } else if (inv || dodgedInTime) {
-      if (dodgedInTime) {
+      return false;
+    }
+    if (inv || dodgedInTime) {
+      if (dodgedInTime && e.atk === 'estocada') {
+        // contra estocada só a esquiva de LADO deixa ele passar reto; recuar só escapa
+        if (Math.abs(dodgeDx * fx + dodgeDz * fz) < 0.6) {
+          ev('esquiva-lateral', e.i);
+          e.slash.stagger(-fx, -fz, e.face, 1.3);
+          e.state = 'stagger'; e.t = -0.3;
+          openCounter(e, 7, true);
+          spark(e.x, 2.35, e.z, 0, 0.3, 0, 0.5, 0.45, 1.0, 0.85, 0.5, GL.star, 0);
+          onClash(e.x, 1.3, e.z, 0.35);
+        } else ev('vazio', e.i);
+      } else if (dodgedInTime) {
         ev('esquiva-no-tempo', e.i);
         e.slash.stagger(-fx, -fz, e.face, 0.85);
         e.state = 'stagger'; e.t = 0;
-        openCounter(e);
+        openCounter(e, 0, false);
         spark(e.x, 2.35, e.z, 0, 0.3, 0, 0.45, 0.42, 1.0, 0.85, 0.5, GL.star, 0);
         onClash(e.x, 1.5, e.z, 0.3);
-      } else {
-        ev('vazio', e.i);
-        e.state = 'recover'; e.t = 0;
-      }
+      } else ev('vazio', e.i);
       endAttack(e);
-    } else if (now - parryT <= P.parryWin && HS.action !== 'hit') {
+      return false;
+    }
+    // o herói estava no meio do próprio corte, de frente para ele: as lâminas se encontram (choque)
+    const hf = Math.sin(hface) * fx + Math.cos(hface) * fz;
+    const committed = HS.phase === 'corte' || HS.phase === 'follow' || (HS.phase === 'antecipacao' && HS.tau > 0.06);
+    if (HS.active && !HS.counterActive && !HS.spinning && !HS.dashing && committed && hf > 0.3 && !bindE) {
+      startBind(e, 'tempo');
+      return false;
+    }
+    if (now - parryT <= P.parryWin && HS.action !== 'hit' && !broken) {
       // APARADA no tempo
       HS.deflect(true, fx, fz);
       faceTo(e.x, e.z, 0.4);
+      posture = Math.min(1, posture + 0.15);
+      if (!last) {
+        // 1º golpe do duplo: desvia e espera o 2º (o próximo aperto volta a contar já)
+        burst(cx, cy, cz, 22, 1.0, true);
+        clashMark(cx, cy, cz, 0.7);
+        onClash(cx, cy, cz, 0.45);
+        parryPressT = -1e9; parryT = -1e9;
+        ev('aparou', e.i, 'duplo-1');
+        return true;
+      }
       e.slash.stagger(-fx, -fz, e.face, P.staggerT);
       e.state = 'stagger'; e.t = 0;
-      endAttack(e);
       burst(cx, cy, cz, 36, 1.35, true);
       clashMark(cx, cy, cz, 0.95);
       onClash(cx, cy, cz, 0.8);
-      openCounter(e);
+      endAttack(e);
+      openCounter(e, 0, e.atk === 'finta');
       ev('aparou', e.i, (now - parryT).toFixed(3));
-    } else if (guarding || HS.guardHeld) {
+      return false;
+    }
+    if (guarding() && !broken) {
+      // BLOQUEIO: segura, mas gasta postura; sem postura a guarda quebra
+      posture -= e.lastK === 6 ? A.cost * 1.6 : A.cost; // corte de cima é pesado
+      lastBlockT = now;
+      if (posture <= 0) {
+        endAttack(e);
+        breakGuard(fx, fz, 'postura');
+        if (e.T.press > 0) nextAttackAt = now + 0.35; // o agressivo aproveita
+        return false;
+      }
       HS.deflect(false, fx, fz);
-      endAttack(e, 0.2);
-      e.state = 'recover'; e.t = 0;
       burst(cx, cy, cz, 12, 0.8, true);
       clashMark(cx, cy, cz, 0.55);
+      // rachadura na guarda: quanto menos postura, mais letras quebradas
+      const nCr = posture < 0.35 ? 6 : 3;
+      for (let k = 0; k < nCr; k++) spark(cx, cy + 0.1, cz, (rnd() - 0.5) * 2, 0.5 + rnd(), (rnd() - 0.5) * 2, 0.35, 0.22, 1.0, 0.5, 0.15, k & 1 ? GL.slash : GL.back, 1);
       onClash(cx, cy, cz, 0.35);
-      ev('bloqueou', e.i);
-    } else {
-      HS.hitReact(fx, fz, hface, 1);
-      faceGoal = null;
-      endAttack(e, 0.7);
-      e.state = 'recover'; e.t = 0;
-      burst(hx + fx * 0.2, 1.3, hz + fz * 0.2, 18, 1.0, false);
-      onClash(hx, 1.3, hz, 0.5);
-      hitDir.x = fx; hitDir.z = fz;
-      onHeroHit(P.heroDmg, hitDir);
-      ev('herói-levou', e.i);
+      ev('bloqueou', e.i, posture.toFixed(2));
+      if (last) endAttack(e, 0.2);
+      return !last;
     }
+    HS.hitReact(fx, fz, hface, 1);
+    faceGoal = null;
+    endAttack(e, 0.7);
+    burst(hx + fx * 0.2, 1.3, hz + fz * 0.2, 18, 1.0, false);
+    onClash(hx, 1.3, hz, 0.5);
+    hitDir.x = fx; hitDir.z = fz;
+    onHeroHit(P.heroDmg, hitDir);
+    ev('herói-levou', e.i, e.atk);
+    return false;
   }
   const hitDir = { x: 0, z: 0 };
 
@@ -462,6 +825,20 @@ export function createCombat(THREE, ctx) {
     e.vx = 0; e.vz = 0;
     return d;
   }
+  function startRetreat(e, speed, dur) {
+    e.state = 'retreat'; e.t = 0;
+    e.retreatV = speed || 2.3; e.retreatT = dur || 0.45;
+    e.retreatCD = now + 1.6;
+    ev('recua', e.i);
+  }
+  // começa o golpe k do ataque em curso (aviso já mostrado): o impacto chega em tHit
+  function fire(e, k) {
+    e.slash.trigger(k);
+    e.hitsSeen = e.slash.hits;
+    e.impactAt = now + e.slash.strikes[k].tHit;
+    e.lastK = k;
+    e.state = 'strike'; e.t = 0;
+  }
   function updateEnemy(e, dt) {
     if (e.state === 'gone') return;
     e.t += dt;
@@ -484,13 +861,28 @@ export function createCombat(THREE, ctx) {
       }
       case 'circle': {
         if (dh > P.near + 1.5) { e.state = 'approach'; e.t = 0; walk = true; break; }
+        // resposta depois de defender o herói (troca de golpes)
+        if (e.riposteAt >= 0) {
+          if (now >= e.riposteAt && !attacker && !bindE && heroOk) { e.riposteAt = -1; beginAttack(e, 'alto', P.riposteWarn); ev('resposta', e.i); break; }
+          if (now > e.riposteAt + 0.6) e.riposteAt = -1;
+        }
+        // cauteloso: herói encostou -> recua para a medida
+        if (e.T.retreat > 0 && dh < 1.9 && now > e.retreatCD && attacker !== e) { startRetreat(e, 2.6, 0.4); break; }
+        // marcha e recuo: o raio do cerco muda de tempos em tempos (o agressivo às vezes encosta de repente)
+        e.Rt -= dt;
+        if (e.Rt <= 0) {
+          e.Rt = 1.6 + rnd() * 1.6;
+          const r = e.T.ring;
+          e.Rgoal = e.T.press > 0 && rnd() < e.T.press ? r[0] - 0.45 : r[0] + rnd() * (r[1] - r[0]);
+        }
+        e.R += clamp(e.Rgoal - e.R, -0.9 * dt, 0.9 * dt);
         e.strafeT -= dt;
         if (e.strafeT <= 0) { e.strafeDir = -e.strafeDir; e.strafeT = 1.8 + rnd() * 2.2; }
         // radial (para o raio próprio) + tangencial (andar de lado) + afastar dos vizinhos no círculo
         const rx = (e.x - hx) / (dh || 1), rz = (e.z - hz) / (dh || 1);
         const tx = -rz, tz = rx;
-        let vr = clamp((e.R - dh) * 1.6, -P.shuffleMax, P.shuffleMax);
-        let vt = e.strafeDir * P.strafe;
+        const vr = clamp((e.R - dh) * 1.6, -P.shuffleMax, P.shuffleMax);
+        let vt = e.strafeDir * e.T.strafe;
         for (const o of enemies) {
           if (o === e || !o.alive) continue;
           const ox = o.x - hx, oz = o.z - hz, od = Math.hypot(ox, oz) || 1;
@@ -504,38 +896,71 @@ export function createCombat(THREE, ctx) {
         stanceMove(e, dt, rx * vr + tx * vt, rz * vr + tz * vt, 7);
         break;
       }
+      case 'retreat': {
+        // passo para trás rápido, ainda de frente para o herói
+        const rx = (e.x - hx) / (dh || 1), rz = (e.z - hz) / (dh || 1);
+        const v = e.retreatV * Math.max(0, 1 - e.t / e.retreatT);
+        stanceMove(e, dt, rx * v, rz * v, 8);
+        if (e.t > e.retreatT) { e.state = 'circle'; e.t = 0; e.R = Math.max(e.R, dh); }
+        break;
+      }
       case 'close': {
-        // passo para perto antes do golpe (sem aviso ainda)
+        // passo para perto antes do golpe (sem aviso ainda); a estocada para mais longe
         const rx = (hx - e.x) / (dh || 1), rz = (hz - e.z) / (dh || 1);
-        const v = dh > P.closeDist ? P.closeSpeed : 0;
+        const cd = e.A.close;
+        const v = dh > cd ? P.closeSpeed : dh < cd - 0.6 ? -1.2 : 0;
         stanceMove(e, dt, rx * v, rz * v, 9);
-        if (dh <= P.closeDist + 0.05 || e.t > 0.75) {
-          const tHit = S.strikes[e.atkK].tHit;
-          e.windDur = Math.max(0.12, P.warn - tHit);
-          S.windup(e.atkK, Math.min(0.22, e.windDur));
+        if ((dh <= cd + 0.05 && dh >= cd - 0.7) || e.t > 0.75) {
+          const tHit = S.strikes[e.seq0].tHit;
+          e.windDur = Math.max(0.12, e.warnDur - tHit);
+          S.windup(e.seq0, Math.min(0.22, e.windDur));
           setBlade(e, warnM);
-          e.state = 'windup'; e.t = 0; e.warnClock = 0;
+          e.state = 'windup'; e.t = 0; e.warnClock = 0; e.warnN = 0;
           e.impactAt = now + e.windDur + tHit;
-          ev('aviso', e.i, (e.windDur + tHit).toFixed(3));
+          if (e.atk === 'finta') { e.fakeAt = e.impactAt; e.impactAt += P.feintPause; e.fakeDone = false; }
+          ev('aviso', e.i, (e.impactAt - now).toFixed(3), e.atk);
         }
         break;
       }
       case 'windup':
         stanceMove(e, dt, 0, 0, 8);
         warnFx(e, dt);
-        if (e.t >= e.windDur) {
-          S.trigger(e.atkK);
-          e.hitsSeen = S.hits;
-          e.state = 'strike'; e.t = 0;
+        if (e.atk === 'finta') {
+          // meio golpe chega na hora em que um golpe de verdade chegaria
+          if (now >= e.fakeAt - 0.09) { S.feint(e.seq0); e.state = 'feint'; e.t = 0; }
+        } else if (e.t >= e.windDur) fire(e, e.seq0);
+        break;
+      case 'feint':
+        stanceMove(e, dt, 0, 0, 8);
+        warnFx(e, dt);
+        if (!e.fakeDone && now >= e.fakeAt) {
+          e.fakeDone = true;
+          const dx = e.x - hx, dz = e.z - hz, d = Math.hypot(dx, dz) || 1;
+          if (heroOk && d < 2.7 && guarding() && now >= brokenUntil && !bindE) {
+            // BATIDA na lâmina: quem segurou a defesa perde a guarda
+            const mx = hx + (dx / d) * 0.6, mz = hz + (dz / d) * 0.6;
+            clashMark(mx, 1.5, mz, 0.6);
+            burst(mx, 1.5, mz, 14, 0.9, true);
+            breakGuard(dx / d, dz / d, 'batida');
+            ev('batida', e.i);
+          } else ev('finta', e.i);
         }
+        if (now >= e.impactAt - S.strikes[e.seq0].tHit) fire(e, e.seq0);
         break;
       case 'strike':
         stanceMove(e, dt, 0, 0, e.t < 0.06 ? 4 : 0.6);
         // avanço do corte (lunge do golpe) ao longo da frente
         e.x += Math.sin(e.face) * S.lunge * dt; e.z += Math.cos(e.face) * S.lunge * dt;
         if (!e.hot) warnFx(e, dt);
-        if (S.hits !== e.hitsSeen) { e.hitsSeen = S.hits; resolveAttack(e); }
-        else if (e.t > 0.7) { endAttack(e); e.state = 'recover'; e.t = 0; }
+        if (e.pending) {
+          // 2º golpe do duplo
+          if (now >= e.nextTrig) { e.seqI = 1; fire(e, e.seq1); e.hot = false; setBlade(e, warnM); e.pending = false; ev('segundo', e.i); }
+        } else if (S.hits !== e.hitsSeen) {
+          e.hitsSeen = S.hits;
+          const goOn = resolveAttack(e);
+          if (goOn && e.state === 'strike' && e.alive) { e.pending = true; e.nextTrig = now + P.doubleGap; }
+          else if (e.state === 'strike') { e.state = 'recover'; e.t = 0; }
+        } else if (e.t > 0.7) { endAttack(e); e.state = 'recover'; e.t = 0; }
         break;
       case 'recover':
         stanceMove(e, dt, 0, 0, 5);
@@ -544,7 +969,14 @@ export function createCombat(THREE, ctx) {
       case 'hit':
       case 'block':
         stanceMove(e, dt, 0, 0, 3);
-        if (e.t > (e.state === 'hit' ? 0.55 : 0.4)) { e.state = 'circle'; e.t = 0; }
+        if (e.t > (e.state === 'hit' ? 0.55 : 0.4)) {
+          const back = e.T.retreat > 0 && e.riposteAt < 0 && rnd() < (e.state === 'hit' ? e.T.retreat : e.T.retreat * 0.5);
+          if (back) startRetreat(e, 2.4, 0.45);
+          else { e.state = 'circle'; e.t = 0; }
+        }
+        break;
+      case 'bind':
+        stanceMove(e, dt, 0, 0, 6);
         break;
       case 'stagger':
         stanceMove(e, dt, 0, 0, 1.5);
@@ -564,12 +996,12 @@ export function createCombat(THREE, ctx) {
     // deslocamento das ações (recuos, cambaleio, queda)
     e.x += S.moveVel.x * dt; e.z += S.moveVel.z * dt;
     // golpe acontecendo: o golpe manda; no aviso a lâmina já está trocada
-    if ((e.state === 'strike' || e.state === 'windup') && !e.hot && now >= e.impactAt - P.parryWin) {
+    if ((e.state === 'strike' || e.state === 'windup' || e.state === 'feint') && !e.hot && !e.pending && now >= e.impactAt - P.parryWin) {
       e.hot = true;
       setBlade(e, hotM);
       // estrela na ponta da espada: "agora!"
       const s = Math.sin(e.face), c = Math.cos(e.face);
-      spark(e.x + s * 0.5, 2.25, e.z + c * 0.5, 0, 0.2, 0, 0.3, 0.55, 1.0, 0.9, 0.55, GL.star, 0);
+      spark(e.x + s * 0.5, e.atk === 'estocada' ? 1.35 : 2.25, e.z + c * 0.5, 0, 0.2, 0, 0.3, 0.55, 1.0, 0.9, 0.55, GL.star, 0);
       ev('janela-aparar', e.i);
     }
     if (e.flashT > 0) { e.flashT -= dt; setFlash(e, e.flashT > 0); }
@@ -579,20 +1011,39 @@ export function createCombat(THREE, ctx) {
     const v = e.loco.update(dt, e.inp, LCTX);
     if (walk) { e.x += v.vx * dt; e.z += v.vz * dt; e.face = e.loco.face; }
   }
-  // "!" de letras acima da cabeça: barra e ponto, cada um desenhado 2x lado a lado (traço grosso).
-  // Emite por tempo (30 por s, vida 0.08 s), não por quadro: o brilho é igual em qualquer FPS.
-  // Na janela de aparar fica quase branco.
+  // AVISO de letras laranja (por tempo: 30 por s, vida 0.08 s; brilho igual em qualquer FPS). Na janela
+  // de aparar fica quase branco. Cada tipo tem o seu:
+  //   alto "!"   duplo "!!"   finta "~" piscando sobre o "!"   estocada "- - >" na cintura apontando o herói
   function warnFx(e, dt) {
     e.warnClock -= dt;
     if (e.warnClock > 0) return;
     e.warnClock += 1 / 30;
     if (e.warnClock < 0) e.warnClock = 0;
-    const hy = e.rig.pelvis.position.y + 0.95; // ~ topo do chapéu
+    e.warnN++;
     const r = 1.0, g = e.hot ? 0.88 : 0.58, b = e.hot ? 0.55 : 0.14;
-    for (let k = -1; k <= 1; k += 2) {
-      const ox = sRight.x * 0.022 * k, oz = sRight.z * 0.022 * k;
-      spark(e.x + ox, hy + 0.52, e.z + oz, 0, 0, 0, 0.08, 0.5, r, g, b, GL.bar, 0);
-      spark(e.x + ox, hy + 0.33, e.z + oz, 0, 0, 0, 0.08, 0.52, r, g, b, GL.dot, 0);
+    if (e.atk === 'estocada') {
+      const dx = hx - e.x, dz = hz - e.z, d = Math.hypot(dx, dz) || 1, ux = dx / d, uz = dz / d;
+      const yy = 1.05;
+      for (let k = 0; k < 3; k++) {
+        const o = 0.45 + 0.28 * k;
+        spark(e.x + ux * o, yy, e.z + uz * o, 0, 0, 0, 0.08, 0.36, r, g, b, GL.dash, 0);
+      }
+      const sx = ux * sRight.x + uz * sRight.z; // para que lado da tela ele aponta
+      spark(e.x + ux * 1.32, yy, e.z + uz * 1.32, 0, 0, 0, 0.08, 0.44, r, g, b, sx >= 0 ? G_GT : G_LT, 0);
+      return;
+    }
+    const hy0 = e.rig.pelvis.position.y + 0.95; // ~ topo do chapéu
+    const nEx = e.atk === 'duplo' ? 2 : 1;
+    for (let m = 0; m < nEx; m++) {
+      const off = nEx === 2 ? (m ? 0.1 : -0.1) : 0;
+      for (let k = -1; k <= 1; k += 2) {
+        const ox = sRight.x * (0.022 * k + off), oz = sRight.z * (0.022 * k + off);
+        spark(e.x + ox, hy0 + 0.52, e.z + oz, 0, 0, 0, 0.08, 0.5, r, g, b, GL.bar, 0);
+        spark(e.x + ox, hy0 + 0.33, e.z + oz, 0, 0, 0, 0.08, 0.52, r, g, b, GL.dot, 0);
+      }
+    }
+    if (e.atk === 'finta' && (e.warnN >> 2) % 2 === 0) {
+      spark(e.x, hy0 + 0.78, e.z, 0, 0, 0, 0.08, 0.5, r, g * 0.9, b, GL.tilde, 0);
     }
   }
   // choque de lâminas: um "X" grande de / e \ no ponto do choque + estrela
@@ -625,8 +1076,29 @@ export function createCombat(THREE, ctx) {
   }
 
   // ---------- diretor de ataques ----------
+  const aw = [0, 0, 0, 0];
+  const ALTO_K = [0, 1, 6];
+  // começa um ataque do tipo pedido (passo para perto -> aviso -> golpe(s))
+  function beginAttack(e, type, warn) {
+    attacker = e;
+    e.atk = type; e.A = ATK[type]; e.seqI = 0; e.pending = false; e.riposteAt = -1;
+    e.warnDur = warn || e.A.warn;
+    if (type === 'estocada') e.seq0 = 4;
+    else if (type === 'duplo') { e.seq0 = 0; e.seq1 = 1; }
+    else if (type === 'finta') e.seq0 = rnd() < 0.5 ? 0 : 6;
+    else {
+      // corte alto: diagonal, revés ou de cima, sem repetir o último
+      let k = ALTO_K[(rnd() * 3) | 0];
+      if (k === e.lastK) k = k === 6 ? 0 : 6;
+      e.seq0 = k;
+    }
+    lastAtkType = ATK_TYPES.indexOf(type);
+    fightAttacks++;
+    e.state = 'close'; e.t = 0;
+    ev('ataca', e.i, type);
+  }
   function director() {
-    if (attacker || !engaged || !heroOk || now < nextAttackAt) return;
+    if (attacker || bindE || !engaged || !heroOk || now < nextAttackAt) return;
     if (HS.action === 'hit' || HS.counterActive || counterE) return;
     let pick = null, n = 0;
     for (const e of enemies) {
@@ -637,10 +1109,14 @@ export function createCombat(THREE, ctx) {
       if (!pick || rnd() < 1 / n || pick === lastAttacker) pick = e;
     }
     if (!pick) return;
-    attacker = pick;
-    pick.atkK = rnd() < 0.65 ? 0 : 1;
-    pick.state = 'close'; pick.t = 0;
-    ev('ataca', pick.i, pick.atkK);
+    // tipo: pesos do temperamento, nunca o mesmo tipo 2x seguidas; o 1º ataque da luta é sempre o corte alto
+    let ti = 0;
+    if (P.forceAtk) ti = Math.max(0, ATK_TYPES.indexOf(P.forceAtk)); // só testes
+    else if (fightAttacks > 0) {
+      for (let i = 0; i < 4; i++) aw[i] = i === lastAtkType ? 0 : pick.T.w[i];
+      ti = pickW(aw, 4);
+    }
+    beginAttack(pick, ATK_TYPES[ti]);
   }
 
   // ---------- separação e colisão ----------
@@ -690,6 +1166,7 @@ export function createCombat(THREE, ctx) {
       }
       if (engaged) {
         nextAttackAt = now + P.firstGap;
+        fightAttacks = 0;
         for (const e of enemies) if (e.alive && (e.state === 'idle' || e.state === 'return')) { e.state = 'approach'; e.t = 0; }
         ev('acordaram');
       }
@@ -698,16 +1175,34 @@ export function createCombat(THREE, ctx) {
       for (const e of enemies) if (e.alive && distHero(e) < P.leash) anyNear = true;
       if (!anyNear && K.alive > 0) {
         engaged = false;
-        for (const e of enemies) if (e.alive) { endAttack(e); e.state = 'return'; e.t = 0; }
+        if (bindE) releaseBind();
+        for (const e of enemies) if (e.alive) { endAttack(e); e.state = 'return'; e.t = 0; e.riposteAt = -1; }
         ev('soltaram');
       }
     }
 
     heroInput(input);
-    if (HS.hits !== heroHitsSeen) { heroHitsSeen = HS.hits; heroContact(HS.hitKind); }
-    // contra-ataque acabou (ou foi cancelado) sem acertar: solta o alvo para ele sair do cambaleio
+    if (HS.hits !== heroHitsSeen) { heroHitsSeen = HS.hits; heroContact(HS.hitKind, HS.hitStep); }
+    // resposta acabou (ou foi cancelada) sem acertar: solta o alvo para ele sair do cambaleio
     if (counterTarget && !HS.counterActive) counterTarget = null;
     if (counterE && (now > counterUntil || !counterE.alive)) { counterE = null; counterUntil = -1e9; }
+    bindUpdate(dt);
+    // a ação de choque foi cortada (esquiva, levou golpe...): solta
+    if (bindE && HS.action !== 'bind') { const e = bindE; releaseBind(); e.state = 'recover'; e.t = 0; ev('choque-solto', e.i); }
+    // guarda quebrada acabou: o herói se recompõe com um pouco de postura
+    if (brokenUntil > 0 && now >= brokenUntil && posture < 0.4) { posture = 0.4; brokenUntil = -1e9; }
+    // postura volta sozinha sem defender
+    if (!guarding() && now - lastBlockT > P.postureDelay && now >= brokenUntil) posture = Math.min(1, posture + P.postureRegen * dt);
+    // guarda cansada: letras de rachadura na lâmina enquanto segura com pouca postura (por tempo)
+    if (posture < 0.35 && guarding()) {
+      postureFxClock -= dt;
+      if (postureFxClock <= 0) {
+        postureFxClock += 0.12;
+        if (postureFxClock < 0) postureFxClock = 0;
+        const fx = Math.sin(hface), fz = Math.cos(hface);
+        spark(hx + fx * 0.45, 1.75, hz + fz * 0.45, (rnd() - 0.5) * 0.6, 0.4, (rnd() - 0.5) * 0.6, 0.3, 0.2, 1.0, 0.4, 0.12, GL.tick, 0.5);
+      }
+    }
     director();
 
     // volta de todos (antes de animar: quem volta já sai posado neste quadro)
@@ -741,18 +1236,33 @@ export function createCombat(THREE, ctx) {
       if (HS.counterActive && faceTrack.state !== 'gone') faceGoal = Math.atan2(faceTrack.x - hx, faceTrack.z - hz);
       else faceTrack = null;
     }
-    if (faceGoal !== null) {
-      const d = wrapA(faceGoal - faceCur);
-      faceCur = wrapA(faceCur + clamp(d * (1 - Math.exp(-28 * dt)), -22 * dt, 22 * dt));
+    if (dashTarget && HS.dashing && dashTarget.alive) faceGoal = Math.atan2(dashTarget.x - hx, dashTarget.z - hz);
+    if (HS.spinning) {
+      // GIRO: uma volta inteira (a lâmina vai na frente); a face sai direto do ângulo do golpe
+      if (!spinOn) { spinOn = true; spinBase = faceGoal !== null ? faceCur : hface; faceGoal = null; }
+      faceCur = wrapA(spinBase + HS.spinAngle);
       K.heroFace = faceCur;
-      if (Math.abs(d) < 0.01 && now > faceHoldUntil && !faceTrack) faceGoal = null;
-    } else K.heroFace = null;
+    } else {
+      if (spinOn) { spinOn = false; faceCur = wrapA(spinBase + HS.spinAngle); }
+      if (faceGoal !== null) {
+        const d = wrapA(faceGoal - faceCur);
+        faceCur = wrapA(faceCur + clamp(d * (1 - Math.exp(-28 * dt)), -22 * dt, 22 * dt));
+        K.heroFace = faceCur;
+        if (Math.abs(d) < 0.01 && now > faceHoldUntil && !faceTrack) faceGoal = null;
+      } else K.heroFace = null;
+    }
     const a = HS.action;
-    K.heroAction = HS.counterActive ? 'counter' : a === 'guard' || a === 'block' || a === 'deflect' ? 'parry' : a === 'dodge' ? 'dodge' : a === 'hit' ? 'hit' : null;
+    K.heroAction = HS.counterActive ? 'counter' : a === 'bind' ? 'bind' : a === 'broken' ? 'broken' : a === 'guard' || a === 'block' || a === 'deflect' ? 'parry' :
+      a === 'dodge' ? 'dodge' : a === 'hit' ? 'hit' : HS.active ? 'attack' : null;
     K.heroInvincible = now - dodgeT < P.dodgeInv || HS.counterActive;
     K.engaged = engaged;
     K.attacker = attacker ? attacker.i : -1;
+    K.attackType = attacker ? attacker.atk : null;
     K.counterOpen = !!counterE && now <= counterUntil;
+    K.heroPosture = posture;
+    K.heroBroken = now < brokenUntil;
+    K.bindActive = !!bindE;
+    K.bindBar = bindE ? clamp(bindBar, -1, 1) : 0;
   };
 
   // círculos de colisão dos inimigos vivos para o game: [[x, z, r], ...] (mesmo array, sem alocar)
@@ -770,9 +1280,11 @@ export function createCombat(THREE, ctx) {
   };
 
   K.reset = function () {
+    if (bindE) releaseBind();
     for (const e of enemies) {
       e.alive = true; e.hp = P.hp; e.x = e.spawn.x; e.z = e.spawn.z; e.state = 'idle'; e.t = 0;
-      e.vx = 0; e.vz = 0; e.hot = false; e.flashT = 0; e.blockRow = 0; e.dIdx = 0;
+      e.vx = 0; e.vz = 0; e.hot = false; e.pending = false; e.flashT = 0; e.blockRow = 0; e.dIdx = 0; e.riposteAt = -1;
+      e.R = e.Rgoal = e.T.ring[0] + (e.T.ring[1] - e.T.ring[0]) * ((e.i * 0.37) % 1);
       e.slash.clear();
       e.root.visible = true;
       for (const me of e.rig.meshes) me.visible = true;
@@ -789,8 +1301,9 @@ export function createCombat(THREE, ctx) {
     }
     K.alive = enemies.length;
     engaged = false; attacker = null; lastAttacker = null; counterE = null; counterTarget = null; faceTrack = null;
-    faceGoal = null; assistUntil = 0; counterUntil = -1e9;
+    faceGoal = null; assistUntil = 0; counterUntil = -1e9; dashTarget = null;
     respawnAt = -1;
+    posture = 1; brokenUntil = -1e9;
   };
 
   // pose inicial (antes do primeiro quadro)

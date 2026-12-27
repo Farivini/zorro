@@ -1659,7 +1659,11 @@ export function createCombat(THREE, ctx) {
         for (let k = 0; k < HZ.length; k++) {
           const c = HZ[k], r = c[2] + 0.3;
           const dx = e.x - c[0], dz = e.z - c[1], d = Math.hypot(dx, dz);
-          if (d < r && d > 1e-4) { e.x = c[0] + (dx / d) * r; e.z = c[1] + (dz / d) * r; }
+          if (d < r && d > 1e-4) {
+            // estava dentro da chama: guarda o contato para o burnAt (o empurrão vem antes da queimadura)
+            if (d < c[2] + 0.15) e.fireHit = now;
+            e.x = c[0] + (dx / d) * r; e.z = c[1] + (dz / d) * r;
+          }
         }
       }
       if (bounds) { e.x = clamp(e.x, bounds.minx, bounds.maxx); e.z = clamp(e.z, bounds.minz, bounds.maxz); }
@@ -1866,8 +1870,11 @@ export function createCombat(THREE, ctx) {
     for (const e of enemies) {
       if (!e.alive) continue;
       const dx = x - e.x, dz = z - e.z, d = Math.hypot(dx, dz);
-      if (d >= r) continue;
+      // dentro agora, ou empurrado para fora desta chama neste quadro (separate roda antes)
+      const hit = d < r || (e.fireHit != null && now - e.fireHit < 0.05 && d < r + 0.4);
+      if (!hit) continue;
       if (can && !can(e)) continue;
+      e.fireHit = null;
       n++;
       e.hp -= 1;
       ev('queimou', e.i, e.hp);

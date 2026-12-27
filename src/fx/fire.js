@@ -477,12 +477,13 @@ export function createFire(THREE, ctx) {
       if (!n.haz) n.haz = [0, 0, 0];
       n.haz[0] = n.x; n.haz[1] = n.z; n.haz[2] = r;
       H.push(n.haz);
+      // guarda: mesma força em que a chama começa a afastá-lo (senão ele sai antes de se queimar)
+      if (ctx.onGuardBurn) ctx.onGuardBurn(n.x, n.z, r + 0.15);
       if (n.I < 0.45) continue;
       if (hp && hp.y < n.y + 1.3 && hp.y > n.y - 0.9) {
         const dx = hp.x - n.x, dz = hp.z - n.z, d = Math.hypot(dx, dz);
         if (d < r + 0.25 && n.I > hbk) { hbk = n.I; hb = n; tmpD.x = d > 1e-3 ? dx / d : 1; tmpD.z = d > 1e-3 ? dz / d : 0; }
       }
-      if (ctx.onGuardBurn) ctx.onGuardBurn(n.x, n.z, r + 0.15);
     }
     if (hb && now >= heroCD && ctx.onHeroBurn) {
       heroCD = now + P.heroCD;

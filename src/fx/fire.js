@@ -361,6 +361,14 @@ export function createFire(THREE, ctx) {
     // queima: intensidade sobe em ~1,4 s, segura e cai no último terço
     for (const n of nodes) {
       if (n.st !== 1) continue;
+      // a peça quebrou sem passar pelo onBreak (o caixote de cima cai junto com o de baixo): o fogo vai
+      // para o chão onde ela estava, em vez de ficar parado no ar
+      if (n.prop && n.prop.broken) {
+        const p = n.prop, lit = !p.fireBurnt;
+        for (const m of p.fireNodes) { if (m.st === 1) release(m); else m.st = 2; }
+        if (lit) { p.fireBurnt = true; ember(p.obb.x, p.obb.z, 'ember', 6 + rnd() * 3, 0.9); }
+        continue;
+      }
       n.t += dt;
       const f = n.t / n.fuel;
       if (f >= 1) { burnOut(n); continue; }

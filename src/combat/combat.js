@@ -1349,7 +1349,7 @@ export function createCombat(THREE, ctx) {
       e.x += e.flyX * k * dt; e.z += e.flyZ * k * dt;
       e.flyT -= dt;
       for (const o of enemies) {
-        if (o === e || !o.alive || o.dormant || o.state === 'stagger' || Math.hypot(o.x - e.x, o.z - e.z) > 0.9) continue;
+        if (o === e || !o.alive || o.dormant || o.state === 'stagger' || Math.hypot(o.x - e.x, o.z - e.z) > P.sepEnemy + 0.12) continue;
         bump(o, e.x, e.z, true);
         ev('derrubou-outro', o.i);
       }

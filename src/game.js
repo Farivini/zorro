@@ -693,9 +693,20 @@ export function createGame(opt) {
     scene.add(sword);
     sword.position.copy(swordFrom);
     // voa para trás do herói (longe do guarda), girando
-    const ang = Math.atan2(dx, dz) + (Math.random() - 0.5) * 0.9, dist = 2.6;
-    swordAt.set(state.x + Math.sin(ang) * dist, 0.06, state.z + Math.cos(ang) * dist);
-    const B = world.bounds; swordAt.x = Math.min(B.maxx - 1, Math.max(B.minx + 1, swordAt.x)); swordAt.z = Math.min(B.maxz - 1, Math.max(B.minz + 1, swordAt.z));
+    // o ponto de queda tem de dar para alcançar: fora de paredes, postes e caixotes (tenta outras direções e
+    // distâncias menores; no pior caso cai aos pés dele)
+    const ang0 = Math.atan2(dx, dz) + (Math.random() - 0.5) * 0.9, B = world.bounds;
+    const free = (x, z) => {
+      if (x < B.minx + 1 || x > B.maxx - 1 || z < B.minz + 1 || z > B.maxz - 1) return false;
+      for (const c of world.circles) if ((c[3] == null || c[3] > 0.3) && Math.hypot(x - c[0], z - c[1]) < c[2] + 0.2) return false;
+      for (const w of world.walls) if (w.h > 0.3 && x > w.minx - 0.35 && x < w.maxx + 0.35 && z > w.minz - 0.35 && z < w.maxz + 0.35) return false;
+      return true;
+    };
+    swordAt.set(state.x, 0.06, state.z);
+    search: for (const dist of [2.6, 2.0, 1.4]) for (const da of [0, 0.6, -0.6, 1.2, -1.2, 1.9, -1.9, 2.6, -2.6, Math.PI]) {
+      const x = state.x + Math.sin(ang0 + da) * dist, z = state.z + Math.cos(ang0 + da) * dist;
+      if (free(x, z)) { swordAt.x = x; swordAt.z = z; break search; }
+    }
     swordVel.set(swordAt.x - swordFrom.x, 0, swordAt.z - swordFrom.z);
     smearOk = false;
     sound('aparou', 1.3);

@@ -461,7 +461,7 @@ export function createGame(opt) {
     (world.enemySpawns || []).filter((p) => Math.hypot(p.x - START.x, p.z - START.z) > 6.5);
   // v11: o guarda mais longe da boca da rua leva escopeta (sem explosões, ?explosoes=0, fica tudo como na v10)
   const gunsOn = opt.explosions !== false && opt.muskets !== false;
-  if (!gunsOn) for (let i = 0; i < enemySpawns.length; i++) if (enemySpawns[i].musket) enemySpawns[i] = { x: enemySpawns[i].x, z: enemySpawns[i].z };
+  if (!gunsOn) for (let i = 0; i < enemySpawns.length; i++) if (enemySpawns[i].musket) { const { musket, ...rest } = enemySpawns[i]; enemySpawns[i] = rest; } // v13: mantém o encontro (group, hold...)
   if (gunsOn && enemySpawns.length && !opt.spawns && !PHASE) {
     let far = 0;
     for (let i = 1; i < enemySpawns.length; i++) {

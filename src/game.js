@@ -711,6 +711,7 @@ export function createGame(opt) {
   }
   function swordUpdate(dt) {
     combat.unarmed = MAOS && (swordDown || !!held);
+    slashA.weapon = !combat.unarmed ? null : held === 'escada' ? 'escada' : held ? null : 'fist'; // ripa: golpes de bastão (os da espada)
     if (!swordDown) return;
     if (swordFly > 0) {
       swordFly = Math.max(0, swordFly - dt);

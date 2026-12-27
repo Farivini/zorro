@@ -474,6 +474,9 @@ export function createSlash(THREE, opts = {}) {
       const c = S.chooser(s, prevPicked);
       if (typeof c === 'number' && c >= 0 && c < STRIKES.length && !STRIKES[c].counter) k = c;
     }
+    // v16: sem espada na mão (S.weapon = 'fist' | 'escada'): no ar/telhado o combo também é de mão (ou o giro da escada)
+    if (S.classic && S.weapon === 'fist') k = s === 0 ? 9 : s === 1 ? 10 : 11;
+    else if (S.classic && S.weapon === 'escada') k = 5;
     prevPicked = k;
     return k;
   }

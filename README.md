@@ -16,7 +16,7 @@ Na Vercel o projeto é detectado como Vite: build `npm run build`, saída `dist/
 ## Controles
 
 - Celular: arraste na metade esquerda para andar (arrastar além do anel, ou o botão `>>`, corre inclinado). À direita: golpe (laranja, 3 golpes em sequência), pular, defender (segure; apertar na hora do golpe inimigo apara), esquiva (para o lado do joystick) e montar/descer (aparece perto do cavalo).
-- Luta: o guarda que vai atacar mostra um `!` laranja. Defender na hora ou esquivar abre o contra-ataque: golpe logo depois derruba.
+- Luta: cada ataque do guarda tem seu aviso: `!` corte alto, `<- - -` estocada baixa (esquive de lado), `!!` dois golpes (apare os dois), `~` finta (não segure a defesa, espere a lâmina ficar branca). Defender na hora ou esquivar abre a resposta: golpe logo depois derruba. Segurar a defesa gasta postura (barra acima dos botões) e pode quebrar a guarda. Quando as lâminas se prendem, o botão de golpe pulsa: aperte rápido. O golpe muda com o joystick: para o inimigo é estocada, de lado é corte lateral, para trás é corte recuando; longe é afundo; cercado dos dois lados, giro.
 - Telhados: pule perto da beirada para se pendurar; empurre para a parede ou pule para subir, para trás para soltar. Caindo em cima da sela, ele monta direto.
 - Teclado: WASD ou setas, Shift corre, espaço pula, J golpe, K defende, L esquiva, E monta, `+`/`-` ou roda do mouse dão zoom.
 - Botão `*`: liga e desliga o brilho das luzes (halo).

@@ -197,6 +197,8 @@ let fpsAcc = 0, fpsN = 0;
 
 // ---------- laço ----------
 const mountEl = $('mount'), mountLbl = mountEl.querySelector('small');
+const postEl = $('posture'), postBar = postEl.querySelector('i'), slashEl = $('slash');
+let wasBroken = false, wasBind = false, lastPost = -1;
 let last = performance.now();
 function frame(now) {
   const dt = Math.max(0, Math.min(0.25, (now - last) / 1000));
@@ -211,6 +213,18 @@ function frame(now) {
   const showMount = game.canMount || game.riding;
   if (mountEl.hidden === showMount) mountEl.hidden = !showMount;
   if (showMount) { const t = game.riding ? 'descer' : 'montar'; if (mountLbl.textContent !== t) mountLbl.textContent = t; }
+  // v8: barra de postura (só na luta, quando não está cheia), golpe pulsando no choque, vibração na guarda quebrada
+  const d = game.duel;
+  const showPost = d.engaged && d.posture < 0.99;
+  if (postEl.hidden === showPost) postEl.hidden = !showPost;
+  if (showPost && Math.abs(d.posture - lastPost) > 0.01) {
+    lastPost = d.posture;
+    postBar.style.transform = 'scaleX(' + d.posture.toFixed(2) + ')';
+    postEl.classList.toggle('low', d.posture < 0.35);
+  }
+  if (d.bind !== wasBind) { wasBind = d.bind; slashEl.classList.toggle('bind', d.bind); if (d.bind) vib(20); }
+  if (d.broken && !wasBroken) vib([30, 40, 30]);
+  wasBroken = d.broken;
 
   pipe.render(game.scene, game.camera, game.frameInfo());
 

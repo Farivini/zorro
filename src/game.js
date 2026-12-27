@@ -514,6 +514,7 @@ export function createGame(opt) {
   const heroInfo = { x: 0, z: 0, face: 0, state: 'ground', busy: false };
   const combatIn = { mx: 0, my: 0, attack: false, parry: false, parryHeld: false, dodge: false };
   let heroState = 'ground';
+  let airK = 0;
   const MOUNT_T = 0.5;
   function nearHorse() {
     // só do chão (do telhado ele sobe pulando na sela, não teleportado)
@@ -582,7 +583,8 @@ export function createGame(opt) {
     heroInfo.x = state.x; heroInfo.z = state.z; heroInfo.y = mountState ? 0 : trav.pos.y; heroInfo.face = state.face;
     heroInfo.state = elevated && heroState === 'ground' ? 'roof' : heroState; heroInfo.busy = false;
     combat.update(adt, combatIn, heroInfo);
-    if (input.attack && (heroState === 'air' || (heroState === 'ground' && elevated))) slashA.trigger(); // golpe no ar/telhado também vale
+    // golpe no ar/telhado também vale (só o combo clássico: as variações com deslocamento são para o chão)
+    if (input.attack && (heroState === 'air' || (heroState === 'ground' && elevated))) slashA.trigger(airK++ % 3);
     if (combat.heroFace !== null && heroState === 'ground') loco.setFace(combat.heroFace);
 
     // montar: perto do cavalo no chão, ou caindo em cima da sela (pulo do telhado)
@@ -887,6 +889,8 @@ export function createGame(opt) {
     get canMount() { return !mountState && trav.state === 'ground' && nearHorse(); },
     get riding() { return mountState === 'ride'; },
     get fight() { return { ...fightStats, alive: combat.alive, engaged: combat.engaged, counterOpen: combat.counterOpen }; },
+    // v8: postura da defesa (0..1), guarda quebrada e choque de espadas (apertar golpe rápido)
+    get duel() { return { posture: combat.heroPosture == null ? 1 : combat.heroPosture, broken: !!combat.heroBroken, bind: !!combat.bindActive, engaged: !!combat.engaged }; },
     _debug: { hero, dummy, rig, loco, slash: slashA, trav, horse, combat, travPose, weather },
   };
 }

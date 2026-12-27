@@ -956,6 +956,8 @@ export function buildWorld(ctx) {
     const cordM = M('#3b3326');
     // fardos de feno: caixa de palha com duas cordas escuras (viram traços)
     const HAY = [[-9.15, 10.85, 0.26], [-11.35, 9.55, 1.4], [-11.35, 7.45, 0]]; // da ponta da cerca ao caixote solto e à quina da casa 3 (em volta da poça)
+    // v15: dois fardos junto dos postes do portão, do lado de dentro (na fuga da fase 1 o fogo neles segura os reforços)
+    for (const sg of [1.25, 4.75]) { const q = P(sg, 11.45); HAY.push([q.x, q.z, TH]); }
     for (const [x, z, r] of HAY) {
       const pr = prop('hay', 'hay', 0.9, r, [0.62, 0.55, 0.36]);
       pr.burn = { kind: 'hay' };

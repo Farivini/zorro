@@ -58,6 +58,10 @@ export function createGame(opt) {
     uTime: { value: 0 },
     uHDR: { value: opt.hdr ? 1 : 0 },
     uCellK: { value: 1 }, // v14: letras dos personagens crescem em tela pequena (1 = tamanho de sempre)
+    // v15: luz de contorno (beirada da figura, vista da câmera) em letras claras: recorta o personagem do fundo
+    // sem a casca escura da v14 (que virava uma massa pontilhada)
+    uRimL: { value: new V3(0.5, 0.56, 0.72) },
+    uViewDir: { value: new V3(1, 1.05, 1).normalize() },
   };
 
   const VERT = `
@@ -77,7 +81,7 @@ export function createGame(opt) {
     uniform vec3 uMoonDir; uniform vec3 uMoonCol; uniform vec3 uAmb;
     uniform vec4 uL[${NL}]; uniform vec3 uLC[${NL}];
     uniform vec3 uHero; uniform vec3 uFocus; uniform vec2 uFade; uniform vec3 uBg; uniform float uTime;
-    uniform float uHDR; uniform float uGlow; uniform float uCellK;
+    uniform float uHDR; uniform float uGlow; uniform float uCellK; uniform vec3 uRimL; uniform vec3 uViewDir;
     uniform float uCell; uniform float uMode; uniform vec2 uUVCells; uniform vec3 uBase; uniform vec3 uEmi;
     uniform float uNoise; uniform float uShadow; uniform float uFill; uniform float uSat;
     uniform vec4 uHole[4]; uniform float uNH; uniform float uGlyph;
@@ -118,6 +122,9 @@ export function createGame(opt) {
         float lam = max(dot(nW, L / max(dist, 0.001)), 0.0) * 0.8 + 0.2;
         light += uLC[i] * att * lam;
       }
+      // v15: contorno de luz (letras claras na beirada da silhueta)
+      float rimK = 1.0 - abs(dot(nW, uViewDir));
+      light += uRimL * (rimK * rimK * rimK) * 1.6;
       // sombra redonda do heroi no chao
       if(uShadow > 0.5){
         float hs = length(P.xz - uHero.xz);
@@ -472,6 +479,15 @@ export function createGame(opt) {
     enemySpawns[far] = { x: enemySpawns[far].x, z: enemySpawns[far].z, musket: true };
   }
   const fightStats = { down: 0, taken: 0, parries: 0, parried: 0 };
+  // v15: som. O game só avisa (opt.onSound(nome, força)); quem toca é o main (audio.js)
+  const sound = (n, k) => { if (opt.onSound) opt.onSound(n, k == null ? 1 : k); };
+  const SOUND_OF = {
+    golpe: ['golpe', 1], chutou: ['golpe', 0.6], ataca: ['ataque', 1], aviso: ['aviso', 1],
+    aparou: ['aparou', 1], choque: ['aparou', 0.8], bloqueou: ['defendeu', 1], 'inimigo-defende': ['defendeu', 0.9],
+    escudo: ['escudo', 1], 'escudo-caiu': ['escudo', 1.3], acerto: ['acerto', 1], derrubou: ['derrubou', 1],
+    'derrubou-contra': ['derrubou', 1.3], chute: ['chute', 1], 'herói-levou': ['levou', 1],
+    'herói-baleado': ['levou', 1.3], 'de-cima': ['chute', 1.2], 'guarda-quebrou': ['defendeu', 1.2],
+  };
   let phase = null; // v13: fase 1 (criada mais abaixo, quando tudo existe)
   const combat = createCombat(THREE, {
     scene, mat, C, createRig, createLocomotion, createSlash,
@@ -479,9 +495,15 @@ export function createGame(opt) {
     spawns: enemySpawns, emit, glyphs: GL, cuts: opt.cuts === false ? null : cuts,
     screenRight, screenUp, circles: world.circles, bounds: world.bounds, envLayer: LAYER_ENV,
     // v13: na fase os guardas não voltam (cada encontro vencido fica vencido) e a bala tira 2 marcas
-    params: Object.assign({ aggro: 6.5 }, PHASE ? { phase: true, respawn: Infinity, ballDmg: 2, max: 8 } : {}, opt.combatParams || {}),
+    params: Object.assign({ aggro: 6.5 }, PHASE ? { phase: true, respawn: Infinity, ballDmg: 2, max: 10 } : {}, opt.combatParams || {}),
     // v13: conta as aparadas de verdade (o fim da fase mostra); opt.onCombatEvent só nos testes
-    onEvent(n, a, b) { if (n === 'aparou') fightStats.parried++; if (opt.onCombatEvent) opt.onCombatEvent(n, a, b); },
+    onEvent(n, a, b) {
+      if (n === 'aparou') fightStats.parried++;
+      const so = SOUND_OF[n];
+      if (so) sound(so[0], so[1]);
+      if (phase && phase.onEvent) phase.onEvent(n, a, b);
+      if (opt.onCombatEvent) opt.onCombatEvent(n, a, b);
+    },
     onHeroHit(dmg, from) {
       fightStats.taken += dmg;
       if (phase) phase.hurt(dmg);
@@ -541,6 +563,7 @@ export function createGame(opt) {
   });
   // explosão: guardas no raio caem ou cambaleiam, o herói dentro é empurrado e se machuca, rastros de pólvora acendem
   blast.onBlast = (info) => {
+    sound('explosao', Math.min(1.3, 0.6 + info.power * 0.4));
     combat.blast(info.x, info.z, info.radius, info.power);
     if (info.hero) combat.heroBlast(info.hero.k, info.hero.dx, info.hero.dz);
     kegs.blastAt(info);
@@ -586,6 +609,7 @@ export function createGame(opt) {
       if (hit.kind === 'ground') kegs.sparkAt(hit.point.x, hit.point.z);
     },
     shot(o, d) {
+      sound('tiro', 1);
       blast.shotSmoke(o, d);
       blast.flashAt(o.x, o.y, o.z, 0.55, 0.75, 0.9);
       if (0.06 >= state.shake) { const n = Math.hypot(d.x, d.z) || 1; state.shake = 0.06; state.pushX = -d.x / n; state.pushZ = -d.z / n; }
@@ -619,7 +643,12 @@ export function createGame(opt) {
     smearOk = false;
   }
   // assobio: o cavalo vem até o herói (andando como se fosse montado, com um "joystick" apontando para ele)
-  let horseCall = false;
+  let horseCall = false, actEdge = false, airTop = 0;
+  // v15: pulo da cerca a cavalo (a galope, de frente para a cerca): 0,7 s de arco, sem os círculos da cerca
+  const FTH = 0.26, FX0 = -2.8, FZ0 = -3.8, FNX = Math.sin(FTH), FNZ = Math.cos(FTH);
+  const fenceT = (x, z) => (x - FX0) * FNX + (z - FZ0) * FNZ; // distância da fachada do casarão (cerca em 12,1)
+  const hop = { t: -1, dur: 0.7, h: 0.95, circles: null };
+  const hopGround = () => (hop.t >= 0 ? hop.h * 4 * (hop.t / hop.dur) * (1 - hop.t / hop.dur) : 0);
   const callInput = { mx: 0, my: 0, run: false };
   let ropeState = null, ropeVy = 0, ropeLastY = 0;
   if (PHASE) {
@@ -628,6 +657,11 @@ export function createGame(opt) {
       heroPos: () => hero.position,
       riding: () => mountState === 'ride',
       holding: () => input.actHeld,
+      actPressed: () => actEdge,
+      kegAt(x, z) { for (const k of kegs.list) if (k.state !== 'foi' && Math.hypot(k.x - x, k.z - z) < 0.5) return k; return null; },
+      ignite(x, y, z) { fire.igniteAt(x, y, z, 0.9, 1.5); },
+      fireNear(x, z, r) { for (const c of fire.hazards) if (Math.hypot(c[0] - x, c[1] - z) < r + c[2]) return true; return false; },
+      sound,
       parries: () => fightStats.parried,
       shake: (k) => { if (k >= state.shake) { state.shake = k; state.pushX = 0; state.pushZ = 0; } },
       respawn(x, y, z, face) {
@@ -705,7 +739,9 @@ export function createGame(opt) {
     cam.lookAt(camTarget.x + sx, camTarget.y, camTarget.z + sz);
     pMat.uniforms.uPx.value = (viewH * (opt.pixelRatio || 1)) / hgt;
     // v14: letra do herói (0,095 m) com pelo menos ~7 px CSS; os outros personagens crescem na mesma proporção
-    G.uCellK.value = opt.legible === false ? 1 : Math.min(1.45, Math.max(1, 7 / (C * (viewH / hgt))));
+    G.uCellK.value = opt.legible === false ? 1 : Math.min(1.6, Math.max(1, 8 / (C * (viewH / hgt))));
+    G.uViewDir.value.copy(camDir);
+    if (opt.legible === false) G.uRimL.value.set(0, 0, 0);
     state.worldPerPx = hgt / (viewH * (opt.pixelRatio || 1));
     if (snapMode) {
       // prende a câmera ao pixel: a origem do mundo cai num pixel inteiro da tela
@@ -777,7 +813,7 @@ export function createGame(opt) {
     rain: opt.rain, lightning: opt.lightning,
   });
   combat.wet = !!weather.enabled; // v11: chuva molha a pólvora (escopeta falha mais)
-  let ringT = 0;
+  let ringT = 0, lastFlash = 0;
   function puddleRing(x, z, power) {
     for (let i = 0; i < 12; i++) {
       const a = (i / 12) * Math.PI * 2;
@@ -801,7 +837,8 @@ export function createGame(opt) {
     G.uTime.value = time;
 
     // pausa curta no impacto (hit-stop): a animação quase congela
-    const adt = (state.hitStop > 0 ? dt * 0.08 : dt) * (state.slow > 0 ? 0.3 : 1);
+    // v15: a fase pode deixar o tempo lento para ensinar (primeiro "!", primeira aparada, primeiro escudo)
+    const adt = (state.hitStop > 0 ? dt * 0.08 : dt) * (state.slow > 0 ? 0.3 : 1) * (phase ? phase.timeScale : 1);
     state.hitStop = Math.max(0, state.hitStop - dt);
     state.slow = Math.max(0, state.slow - dt);
 
@@ -820,12 +857,16 @@ export function createGame(opt) {
       input.jump = input.dodge = input.parry = input.parryHeld = input.mount = input.attack = input.kick = input.act = input.actHeld = false;
     }
     // v13: botão de contexto (E): perto do cavalo monta/desce, na estaca corta a corda, na fuga assobia
+    actEdge = !!input.act;
     if (input.act) {
       if (mountState === 'ride' || (!mountState && trav.state === 'ground' && nearHorse())) input.mount = true;
       else if (!mountState && trav.state === 'ground' && rope.near(hero.position.x, hero.position.y, hero.position.z) && !slashA.active) {
-        rope.start(); ropeState = 'cut'; slashA.classic = true; slashA.trigger();
+        rope.start(); ropeState = 'cut'; slashA.classic = true; slashA.trigger(); sound('corda', 1);
+      } else if (phase && phase.context === 'fogo') {
+        // v15: o botão acende o feno (quem acende é a fase)
       } else if (canWhistle()) {
         horseCall = true;
+        sound('assobio', 1);
         for (let k = 0; k < 6; k++) emit({ x: state.x, y: 1.75, z: state.z, vx: (Math.random() - 0.5) * 0.8, vy: 0.9 + Math.random() * 0.6, vz: (Math.random() - 0.5) * 0.8, max: 0.6, size: 0.18, r: 0.9, gr: 0.9, b: 0.95, glyph: k & 1 ? GL.tilde : GL.tick, grav: -0.2 });
       }
     }
@@ -872,7 +913,18 @@ export function createGame(opt) {
         hIn = callInput; hRid = true;
       }
     } else if (mountState) horseCall = false;
-    horse.update(adt, hIn, { ridden: hRid, screenRight, screenUp, circles: world.circles, bounds: world.bounds });
+    // v15: pulo da cerca
+    if (hop.t < 0 && mountState === 'ride' && horse.speed > 4.2) {
+      const hp = horse.root.position, fx = Math.sin(horse.face), fz = Math.cos(horse.face);
+      const tf = fenceT(hp.x + fx * 1.3, hp.z + fz * 1.3), vn = (fx * FNX + fz * FNZ) * horse.speed;
+      if (Math.abs(tf - 12.4) < 0.5 && Math.abs(vn) > 3.0) {
+        hop.t = 0;
+        hop.circles = world.circles.filter((c) => !(c[3] != null && c[3] <= 1.31 && Math.abs(fenceT(c[0], c[1]) - 12.4) < 0.3));
+        sound('cavalo-pulo', 0.8);
+      }
+    }
+    if (hop.t >= 0) { hop.t += adt; if (hop.t >= hop.dur) { hop.t = -1; sound('cavalo-pulo', 1.2); if (state.shake < 0.05) { state.shake = 0.05; state.pushX = 0; state.pushZ = 0; } } }
+    horse.update(adt, hIn, { ridden: hRid, screenRight, screenUp, circles: hop.t >= 0 ? hop.circles : world.circles, bounds: world.bounds, groundY: hopGround });
     horse.saddle.getWorldPosition(seatW);
 
     if (mountState) {
@@ -944,6 +996,19 @@ export function createGame(opt) {
       if (trav.state === 'hang') hangRoot.copy(trav.pos);
       // subindo: o corpo fica no ponto do pendurado e a pose faz a subida; no fim pula para cima
       hero.position.copy(trav.state === 'climb' ? hangRoot : trav.pos);
+      // v15: cair do alto em cima de um guarda derruba de vez (pouso depois de uma queda de mais de 1 m)
+      if (trav.state === 'air') airTop = Math.max(airTop, trav.pos.y);
+      else {
+        if (ts === 'air' && trav.state === 'ground' && airTop - trav.pos.y > 1.0 && trav.pos.y < 0.5) {
+          const e = combat.takedown(trav.pos.x, trav.pos.z, 1.5);
+          if (e) {
+            state.hitStop = Math.max(state.hitStop, 0.16); state.slow = Math.max(state.slow, 0.5);
+            if (state.shake < 0.12) { state.shake = 0.12; state.pushX = 0; state.pushZ = 0; }
+            for (let k = 0; k < 10; k++) { const a = (k / 10) * Math.PI * 2; emit({ x: e.x, y: 0.1, z: e.z, vx: Math.cos(a) * 2.2, vy: 0.4, vz: Math.sin(a) * 2.2, max: 0.45, size: 0.16, r: 0.75, gr: 0.72, b: 0.66, glyph: GL.dot, grav: 0.5 }); }
+          }
+        }
+        airTop = trav.pos.y;
+      }
     }
     heroState = rope.active ? 'rope' : mountState || trav.state;
     state.x = hero.position.x; state.z = hero.position.z;
@@ -1099,6 +1164,10 @@ export function createGame(opt) {
     fire.update(dt);
     frameInfo.blast = blast.frame;
     if (phase) { phase.update(dt); frameInfo.fade = phase.fade; }
+    // v15: sons contínuos (o main lê frameInfo.loops)
+    frameInfo.loops.rain = weather.enabled ? 1 : 0;
+    frameInfo.loops.fire = fire.enabled ? Math.min(1, fire.burning / 5) : 0;
+    frameInfo.loops.gallop = horse.speed > 1.2 ? horse.speed * 0.32 : 0;
 
     // camera segue o heroi, com abertura inicial (perto -> longe)
     if (started) state.intro = Math.min(1, state.intro + dt / 3.2);
@@ -1143,6 +1212,8 @@ export function createGame(opt) {
     weather.update(dt, camTarget, { x: state.x, y: mountState ? 9 : hero.position.y, z: state.z });
     {
       const f = weather.flash;
+      if (f > 0.55 && lastFlash < 0.3) sound('trovao', 0.6 + f * 0.4); // v15: relâmpago traz trovão
+      lastFlash = f;
       for (const s of skyLights) s.l.intensity = s.base * (0.85 + 1.3 * f);
       G.uMoonCol.value.copy(moonBase).multiplyScalar(0.9 + 1.4 * f);
       G.uAmb.value.copy(ambBase).multiplyScalar(0.9 + 1.0 * f);
@@ -1266,6 +1337,7 @@ export function createGame(opt) {
     flash: 0,
     blast: null, // v11: clarão local da explosão para o pipeline
     fade: 0, //    v13: 0..1 letras sumindo (derrota na fase)
+    loops: { rain: 0, fire: 0, gallop: 0 }, // v15: volume dos sons contínuos
     get dpr() { return opt.pixelRatio || 1; }, // v14: menor letra do cenário em px CSS
     get outlineK() { return G.uCellK.value; },
     get worldPerPx() { return state.worldPerPx || 0.02; },
@@ -1290,6 +1362,7 @@ export function createGame(opt) {
       if (trav.state === 'ground' && nearHorse()) return 'montar';
       if (trav.state === 'ground' && rope.near(hero.position.x, hero.position.y, hero.position.z)) return 'corda';
       if (phase && phase.context === 'cage') return 'soltar';
+      if (phase && phase.context === 'fogo') return 'fogo';
       if (canWhistle()) return 'assobio';
       return null;
     },

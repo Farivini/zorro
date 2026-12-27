@@ -46,8 +46,12 @@ button:active{background:rgba(40,52,86,.9)}
 #life.hurt{animation:hurt .3s ease-out}
 @keyframes hurt{0%{transform:translateX(-4px);color:#fff}50%{transform:translateX(4px)}100%{transform:none}}
 #goal{position:absolute;left:0;top:0;font:800 26px "JetBrains Mono",ui-monospace,monospace;color:var(--warm);text-shadow:0 0 10px rgba(255,138,42,.6);transform-origin:50% 50%}
-#tip{position:absolute;left:50%;bottom:max(14px,env(safe-area-inset-bottom));transform:translateX(-50%);max-width:min(62vw,560px);text-align:center;color:var(--ink);font-size:13px;background:rgba(8,12,24,.62);border:1px solid #2a3557;border-radius:10px;padding:7px 12px;transition:opacity .6s}
-#tip.off{opacity:0}
+/* v15: sem caixa de dica: o botão que ensina pulsa (câmera lenta no primeiro "!", primeira aparada, primeiro escudo) */
+.act.teach{animation:teach .5s ease-in-out infinite alternate;border-color:var(--warm);color:#fff;z-index:2}
+.act.teach small{color:#fff}
+@keyframes teach{from{box-shadow:0 0 0 0 rgba(255,138,42,.0);transform:scale(1)}to{box-shadow:0 0 0 10px rgba(255,138,42,.35);transform:scale(1.12)}}
+#mount.new{animation:teach .5s ease-in-out 6 alternate;border-color:var(--warm)}
+#snd[aria-pressed="true"]{color:var(--warm);border-color:#6a4a2a}
 #title{position:absolute;inset:0;display:grid;place-items:center;align-content:center;gap:6px;text-align:center;color:var(--ink);transition:opacity 1s}
 #title b{font-size:clamp(30px,7vw,64px);font-weight:800;letter-spacing:.06em;color:var(--warm);text-shadow:0 0 18px rgba(255,138,42,.45)}
 #title span{color:var(--dim);font-size:14px}

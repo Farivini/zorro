@@ -4,15 +4,21 @@
 // numa jaula ao lado do casarão e vai para o presídio quando o dia nascer. O mascarado entra na vila para
 // soltá-lo e fugir a cavalo.
 //
-// Roteiro (cada passo ensina uma coisa; a seta laranja aponta o próximo objetivo):
+// Roteiro (cada passo ensina uma coisa; a seta laranja aponta o próximo objetivo). v15: ensina sem caixa de
+// texto: no primeiro "!" o tempo quase para e o botão de defesa pulsa; na primeira aparada o golpe pulsa; no
+// primeiro escudo, o chute.
 //   abertura  5 s de câmera, sem texto: da jaula na chuva até o herói na boca da rua (qualquer botão pula)
-//   rua       um guarda azul sozinho: aparar o "!" e responder; o boneco de treino fica na praça
-//   corda     corda de contrapeso na casa 2: cortar, segurar e subir até o terraço (espada vai para a bainha)
-//   telhados  pular do terraço da casa 2 para o da casa 1 (pendurar e subir) e descer na praça
-//   praça     um vinho e um azul juntos: finta "~", estocada "- - >", esquiva; o chute abre a resposta
-//   escopeta  o escopeteiro perto do barril: esquivar do tiro (linha pontilhada); o barril pode ajudar
+//   rua       um guarda azul sozinho: aparar o "!" (câmera lenta) e responder
+//   corda     a rua fecha na boca da praça (carroças, caixotes, estacas): a corda de contrapeso da casa 2 é o
+//             caminho. Cortar, segurar e subir até o terraço (espada vai para a bainha)
+//   tábua     do terraço, uma tábua atravessa a rua até o alto da carroça grande da barricada
+//   dados     embaixo, três guardas jogam dados (um com escudo). Cair do alto em cima de um derruba de vez;
+//             o do escudo só abre com o chute, e aí o golpe racha a cabeça
+//   praça     o escopeteiro mira no herói, erra, e a bala pega o barril junto dos dois guardas da praça
+//   escopeta  agora ele: esquivar do tiro (linha pontilhada) e alcançá-lo na recarga
 //   jaula     o último guarda tem a chave; depois, segurar o botão 1,5 s solta o carpinteiro
-//   sino      o sino toca e chegam dois guardas pelo portão; assobiar chama o cavalo; sair pelo portão a cavalo
+//   fuga      o sino toca e chegam dois guardas pelo portão: pôr fogo no feno do portão segura os dois lá fora;
+//             assobiar chama o cavalo; a galope, pular a cerca
 //   fim       tempo e aparadas
 // Vida: 5 marcas (espada 1, bala 2, explosão e fogo 1 ou 2); cada encontro vencido devolve 1. Vida zero: as
 // letras somem e ele volta no último ponto de volta (boca da rua, terraço, praça, jaula) com a vida cheia; o
@@ -20,10 +26,12 @@
 //
 // API: createPhase1(THREE, api) -> F   (o game chama F.update(dt) todo quadro)
 //   F.hp, F.max, F.stage, F.lock (sem controle), F.fade (0..1 letras sumindo), F.cam (alvo da câmera ou null)
-//   F.objective ({ x, y, z } ou null), F.context ('cage' perto da jaula), F.cageHold (0..1), F.done (fim)
-//   F.hurt(dmg), F.skip(), F.stats()
+//   F.objective ({ x, y, z } ou null), F.context ('cage' perto da jaula, 'fogo' no feno), F.cageHold (0..1),
+//   F.done (fim), F.timeScale (câmera lenta do ensino), F.pulse ('defesa' | 'golpe' | 'chute' | null)
+//   F.hurt(dmg), F.skip(), F.stats(), F.onEvent(nome, a, b) (eventos do combate)
 // api: { scene, mat, C, createRig, createLocomotion, combat, horse, rope, envLayer, occLayer, emit, GL, world,
-//        heroPos() -> {x,y,z}, riding() -> bool, respawn(x, y, z, face), shake(k), parries() -> n }
+//        heroPos() -> {x,y,z}, riding() -> bool, respawn(x, y, z, face), shake(k), parries() -> n,
+//        v15: kegAt(x, z) -> barril, ignite(x, y, z), actPressed() -> bool, sound(nome, força) }
 
 // pontos da praça no mundo (mesmo referencial do world.js: casarão girado TH em volta de F0)
 const TH = 0.26, F0 = { x: -2.8, z: -3.8 };
@@ -35,17 +43,32 @@ const CAGE = PT(-3.6, 3.0);
 const GATE_OUT = PT(3.0, 14.4);
 const BELL = PT(1.0, 12.1);
 
+// v15: a rua fecha na boca da praça (carroças, caixotes e estacas). Atrás da barricada três guardas jogam
+// dados; a corda da casa 2 leva ao terraço e uma tábua atravessa a rua até o alto da carroça grande, de onde
+// dá para cair em cima de um deles.
+const BAR_A = { x: -7.55, z: -2.1 }, BAR_B = { x: -8.35, z: 9.9 }; // da quina do casarão até a cerca
+const CART = { minx: -8.35, maxx: -7.05, minz: 0.95, maxz: 2.05, y: 2.3 };
+const PLANK = { minx: -12.05, maxx: -8.2, minz: 1.22, maxz: 1.78, y: 2.5 };
+const TABLE = { x: -6.25, z: 2.7 };
+const KEG_P = { x: 0.05, z: 6.75 }; // barril da cerca que o primeiro tiro acerta
+const HAY_GATE = [PT(1.25, 11.45), PT(4.75, 11.45)];
+const HOP_AT = PT(-1.5, 12.6); //       onde a seta manda pular a cerca a cavalo
+const barX = (z) => BAR_A.x + (BAR_B.x - BAR_A.x) * (z - BAR_A.z) / (BAR_B.z - BAR_A.z);
+
 // guardas da fase (group = encontro; hold = parado até o encontro começar; dormant = só aparece no sino)
 export const PHASE1_SPAWNS = [
   { x: -9.4, z: 3.3, group: 'rua', temper: 'cauteloso', hold: true },
-  { x: -1.0, z: 3.4, group: 'praca', temper: 'agressivo', hold: true },
-  { x: 1.3, z: 4.0, group: 'praca', temper: 'cauteloso', hold: true },
+  { x: -6.85, z: 1.95, group: 'dados', temper: 'agressivo', hold: true },
+  { x: -5.65, z: 2.3, group: 'dados', temper: 'cauteloso', hold: true, shield: true },
+  { x: -6.2, z: 3.5, group: 'dados', temper: 'agressivo', hold: true },
+  { x: -1.0, z: 6.2, group: 'praca', temper: 'agressivo', hold: true }, // junto do barril, fora da linha do tiro
+  { x: 0.9, z: 6.9, group: 'praca', temper: 'cauteloso', hold: true },
   { x: 5.0, z: -2.2, group: 'escopeta', musket: true, hold: true },
   { x: CAGE.x + 1.6, z: CAGE.z + 1.3, group: 'jaula', temper: 'agressivo', hold: true, key: true },
-  { ...PT(3.0, 14.2), group: 'sino', temper: 'agressivo', dormant: true },
-  { ...PT(2.4, 15.2), group: 'sino', temper: 'cauteloso', dormant: true },
+  { ...PT(3.4, 17.2), group: 'sino', temper: 'agressivo', dormant: true }, // v15: vêm de mais longe (dá tempo do fogo)
+  { ...PT(2.2, 18.2), group: 'sino', temper: 'cauteloso', dormant: true },
 ];
-export const PHASE1_START = { x: -8.4, z: 6.2, face: -Math.PI / 2 - 0.35 };
+export const PHASE1_START = { x: -9.7, z: 6.4, face: -Math.PI / 2 - 0.35 };
 // corda na fachada da casa 2 (x da fachada -12, terraço a 2,6 m)
 export const PHASE1_ROPE = { wallX: -12, z: 0.35, roofY: 2.6, roofX: -12.75 };
 
@@ -95,6 +118,83 @@ export function createPhase1(THREE, api) {
   if (api.world.solidCircles) api.world.solidCircles.push(cageCircle);
   if (api.world.circles && api.world.circles !== api.world.solidCircles) api.world.circles.push(cageCircle);
 
+  // ---------- v15: barricada na boca da praça, carroça alta, tábua do terraço e mesa de dados ----------
+  const W_ = api.world;
+  const plankM = new THREE.MeshLambertMaterial({ color: '#8a6a44', emissive: '#2a1c0e' });
+  const darkWoodM = new THREE.MeshLambertMaterial({ color: '#5c4630', emissive: '#1c140a' });
+  const clothM = new THREE.MeshLambertMaterial({ color: '#7a6a56', emissive: '#22190f' });
+  const bgrp = new THREE.Group();
+  scene.add(bgrp);
+  const box = (w, h, d, m, x, y, z, ry) => { const me = envMesh(new THREE.BoxGeometry(w, h, d), m, x, y, z, bgrp); if (ry) me.rotation.y = ry; return me; };
+  const wallBox = (minx, maxx, minz, maxz, h) => { const w = { minx, maxx, minz, maxz, h, kind: 'wood' }; W_.walls.push(w); return w; };
+  // L1: casarão -> cerca, em pedaços de ~1,5 m (alternando carroça tombada, pilha de caixotes, estacas)
+  {
+    const zs = [];
+    for (let z = BAR_A.z; z < BAR_B.z + 0.55; z += 1.5) zs.push(z);
+    let k = 0;
+    for (const z0 of zs) {
+      const z1 = Math.min(z0 + 1.5, BAR_B.z + 0.6);
+      if (z1 > CART.minz && z0 < CART.maxz) {
+        // pedaço que encosta na carroça: só a parte fora dela
+        if (z0 < CART.minz) wallBox(barX(z0) - 0.4, barX(z0) + 0.4, z0, CART.minz, 2.2);
+        if (z1 > CART.maxz) wallBox(barX(z1) - 0.4, barX(z1) + 0.4, CART.maxz, z1, 2.2);
+      } else wallBox(Math.min(barX(z0), barX(z1)) - 0.4, Math.max(barX(z0), barX(z1)) + 0.4, z0, z1, 2.2);
+      const zc = (z0 + z1) / 2, xc = barX(zc), len = z1 - z0;
+      if (zc > CART.minz - 0.5 && zc < CART.maxz + 0.5) { k++; continue; }
+      const kind = k % 3;
+      if (kind === 0) { // carroça tombada de lado: tábuas do fundo e duas rodas
+        box(0.18, 1.7, len * 0.95, darkWoodM, xc, 0.85, zc);
+        box(0.6, 0.12, len * 0.95, plankM, xc + 0.2, 1.65, zc);
+        for (const dz of [-len * 0.3, len * 0.3]) envMesh(new THREE.CylinderGeometry(0.55, 0.55, 0.12, 10), darkWoodM, xc + 0.25, 0.75, zc + dz, bgrp).rotation.z = Math.PI / 2;
+      } else if (kind === 1) { // pilha de caixotes
+        box(0.8, 0.8, 0.8, plankM, xc, 0.4, zc - 0.35, 0.1);
+        box(0.8, 0.8, 0.8, plankM, xc + 0.05, 0.4, zc + 0.45, -0.15);
+        box(0.75, 0.75, 0.75, plankM, xc, 1.18, zc + 0.05, 0.3);
+        box(0.6, 0.6, 0.6, darkWoodM, xc - 0.05, 1.85, zc - 0.1, 0.6);
+      } else { // estacas pontudas e saco de areia
+        for (let i = 0; i < 5; i++) box(0.12, 2.1, 0.12, darkWoodM, xc + (i & 1 ? 0.1 : -0.1), 1.05, z0 + (i + 0.5) * len / 5, 0).rotation.x = (i & 1 ? 0.15 : -0.15);
+        box(0.7, 0.4, len * 0.85, clothM, xc - 0.2, 0.2, zc);
+      }
+      k++;
+    }
+  }
+  // L2: fecha a rua para o norte, da casa 4 até a ponta da cerca
+  {
+    wallBox(-12.05, -8.05, 10.1, 10.7, 2.2);
+    for (let x = -11.7; x < -8.4; x += 0.9) box(0.85, 0.85 + ((x * 7) % 1 + 1) % 1 * 0.6, 0.6, (Math.round(x * 3) & 1) ? plankM : darkWoodM, x, 0.6, 10.4, x * 0.7);
+  }
+  // carroça alta no meio da barricada: o topo é andável (só se chega pela tábua; não dá para agarrar do chão)
+  {
+    const cx = (CART.minx + CART.maxx) / 2, cz = (CART.minz + CART.maxz) / 2, w = CART.maxx - CART.minx, d = CART.maxz - CART.minz;
+    wallBox(CART.minx, CART.maxx, CART.minz, CART.maxz, CART.y);
+    W_.platforms.push({ minx: CART.minx, maxx: CART.maxx, minz: CART.minz, maxz: CART.maxz, y: CART.y, noGrab: true });
+    box(w, 0.12, d, plankM, cx, CART.y - 0.06, cz);
+    box(w, 1.2, 0.12, darkWoodM, cx, CART.y - 0.75, CART.minz + 0.06);
+    box(w, 1.2, 0.12, darkWoodM, cx, CART.y - 0.75, CART.maxz - 0.06);
+    box(w * 0.9, 0.7, d * 0.8, clothM, cx, CART.y - 1.6, cz); // carga embaixo, coberta
+    for (const sx of [-1, 1]) for (const zz of [CART.minz, CART.maxz]) {
+      envMesh(new THREE.CylinderGeometry(0.62, 0.62, 0.1, 12), darkWoodM, cx + sx * w * 0.28, 0.62, zz + (zz === CART.minz ? -0.06 : 0.06), bgrp).rotation.x = Math.PI / 2;
+    }
+  }
+  // tábua do terraço da casa 2 até a carroça (anda por cima, espada na bainha)
+  {
+    W_.platforms.push({ minx: PLANK.minx, maxx: PLANK.maxx, minz: PLANK.minz, maxz: PLANK.maxz, y: PLANK.y, noGrab: true });
+    const L = PLANK.maxx - PLANK.minx;
+    box(L, 0.08, PLANK.maxz - PLANK.minz, plankM, (PLANK.minx + PLANK.maxx) / 2, PLANK.y - 0.04, (PLANK.minz + PLANK.maxz) / 2);
+    for (let i = 1; i < 6; i++) box(0.04, 0.1, PLANK.maxz - PLANK.minz + 0.04, darkWoodM, PLANK.minx + (i * L) / 6, PLANK.y - 0.03, (PLANK.minz + PLANK.maxz) / 2);
+  }
+  // mesa de dados (barril de pé com tábua), um lampião em cima e os dados claros
+  {
+    box(0.9, 0.08, 0.7, plankM, TABLE.x, 0.78, TABLE.z, 0.3);
+    envMesh(new THREE.CylinderGeometry(0.3, 0.34, 0.74, 10), darkWoodM, TABLE.x, 0.37, TABLE.z, bgrp);
+    const diceM = new THREE.MeshLambertMaterial({ color: '#e8e0c8', emissive: '#5a5240' });
+    box(0.09, 0.09, 0.09, diceM, TABLE.x + 0.1, 0.865, TABLE.z - 0.05, 0.4);
+    box(0.09, 0.09, 0.09, diceM, TABLE.x - 0.12, 0.865, TABLE.z + 0.08, 1.1);
+    const c = [TABLE.x, TABLE.z, 0.55, 0.85];
+    if (W_.solidCircles) W_.solidCircles.push(c);
+    if (W_.circles && W_.circles !== W_.solidCircles) W_.circles.push(c);
+  }
+
   // ---------- carpinteiro (letras presas ao corpo, como os guardas) ----------
   const cRig = api.createRig(THREE, api.mat, api.C, { look: { name: 'carpinteiro', coat: [0.5, 0.44, 0.34], hat: 'bone' }, matCache: api.matCache });
   if (cRig.sword) cRig.sword.visible = false;
@@ -102,7 +202,8 @@ export function createPhase1(THREE, api) {
   const cLoco = api.createLocomotion(THREE, { walkSpeed: 1.4, runSpeed: 3.4 });
   const LCTX = { screenRight: { x: 1, z: 0 }, screenUp: { x: 0, z: 1 }, moveScale: 1, lunge: 0 };
   const carp = { x: CAGE.x, z: CAGE.z, state: 'preso', t: 0, inp: { mx: 0, my: 0, run: false } };
-  const ESCAPE = [{ x: CAGE.x - 3.0, z: CAGE.z + 3.6 }, { x: -11.0, z: 8.9 }, { x: -13.6, z: 8.9 }];
+  // v15: a rua está fechada; ele foge pela quina do casarão
+  const ESCAPE = [{ x: CAGE.x - 1.0, z: CAGE.z - 0.9 }, { x: -6.9, z: -1.5 }, { x: -7.3, z: -2.0 }];
   let escI = 0;
   cLoco.setFace(TH + Math.PI);
 
@@ -123,17 +224,46 @@ export function createPhase1(THREE, api) {
   scene.add(arrow);
 
   // ---------- encontros e pontos de volta ----------
-  const GROUPS = ['rua', 'praca', 'escopeta', 'jaula', 'sino'];
-  const clear = { rua: false, praca: false, escopeta: false, jaula: false, sino: false };
-  const started = { rua: false, praca: false, escopeta: false, jaula: false, sino: false };
+  const GROUPS = ['rua', 'dados', 'praca', 'escopeta', 'jaula', 'sino'];
+  const clear = { rua: false, dados: false, praca: false, escopeta: false, jaula: false, sino: false };
+  const started = { rua: false, dados: false, praca: false, escopeta: false, jaula: false, sino: false };
   const CPS = {
     rua: { x: PHASE1_START.x, y: 0, z: PHASE1_START.z, face: PHASE1_START.face },
     telhado: { x: -13.6, y: 2.6, z: 0.35, face: Math.PI },
-    praca: { x: -6.6, y: 0, z: 1.6, face: Math.PI / 2 },
+    carroca: { x: -7.75, y: CART.y, z: (CART.minz + CART.maxz) / 2, face: Math.PI / 2 },
+    praca: { x: -5.4, y: 0, z: 4.6, face: Math.PI / 2 },
     jaula: { x: CAGE.x + 2.2, y: 0, z: CAGE.z + 0.6, face: -Math.PI / 2 },
   };
-  const seen = { roof: false, house1: false, praca: false };
+  const seen = { roof: false, cart: false, praca: false };
   let freed = false, deadT = -1, introT = 0, endT = 0, lastHurtT = -9;
+  // v15: ensina jogando: câmera lenta no primeiro "!" (defesa pulsando), depois golpe e chute
+  F.timeScale = 1; F.pulse = null;
+  const teach = { parry: 0, attack: 0, kick: 0, t: 0 };
+  // v15: tiro com roteiro (barril da praça), feno no portão, pulo da cerca
+  let shotState = 0, shotT = 0, hayLit = false, hayT = 0;
+  F.hay = HAY_GATE; F.hopAt = HOP_AT;
+  F.onEvent = function (n, a) {
+    const en = typeof a === 'number' ? combat.enemies[a] : null;
+    if (n === 'aviso' && teach.parry === 0 && en && en.group === 'rua') { teach.parry = 1; teach.t = 0; }
+    else if (teach.parry === 1 && (n === 'aparou' || n === 'bloqueou' || n === 'herói-levou' || n.startsWith('esquiva'))) {
+      teach.parry = 2;
+      if ((n === 'aparou' || n === 'bloqueou') && teach.attack === 0) { teach.attack = 1; teach.t = 0; }
+    } else if (teach.attack === 1 && (n === 'golpe' || n === 'contra')) teach.attack = 2;
+    if (n === 'escudo' && teach.kick === 0) { teach.kick = 1; teach.t = 0; }
+    else if (teach.kick === 1 && (n === 'chute' || n === 'chutou')) teach.kick = 2;
+    if (n === 'de-cima' && en && en.group === 'dados') startGroup('dados');
+  };
+  function teachUpdate(dt) {
+    teach.t += dt;
+    let goal = 1;
+    F.pulse = null;
+    if (teach.parry === 1) { goal = 0.16; F.pulse = 'defesa'; if (teach.t > 4.5) teach.parry = 2; }
+    else if (teach.attack === 1) { goal = 0.4; F.pulse = 'golpe'; if (teach.t > 1.6) teach.attack = 2; }
+    else if (teach.kick === 1) { goal = 0.35; F.pulse = 'chute'; if (teach.t > 2.4) teach.kick = 2; }
+    // entra rápido na câmera lenta e sai um pouco mais devagar
+    F.timeScale += (goal - F.timeScale) * Math.min(1, dt * (goal < F.timeScale ? 14 : 5));
+    if (Math.abs(F.timeScale - 1) < 0.01) F.timeScale = 1;
+  }
 
   F.hurt = function (dmg) {
     if (F.lock || deadT >= 0 || F.done) return;
@@ -159,6 +289,7 @@ export function createPhase1(THREE, api) {
     for (const g of GROUPS) if (started[g] && !clear[g]) redo.push(g);
     combat.retry(redo);
     if (F.checkpoint === 'rua' || F.checkpoint === 'telhado') { if (api.rope) api.rope.reset(); }
+    if (shotState === 1) { shotState = 0; shotT = 0; } // mira com roteiro interrompida: começa de novo
   }
 
   const tmp = { x: 0, y: 0, z: 0 };
@@ -199,15 +330,21 @@ export function createPhase1(THREE, api) {
       }
     }
 
+    teachUpdate(dt);
+
     // ---- avanço pelo mapa ----
     const onRow = h.x < -12.05 && h.y > 2.0;
     if (onRow && !seen.roof) { seen.roof = true; if (F.checkpoint === 'rua') F.checkpoint = 'telhado'; }
-    if (onRow && h.z < -3.0 && h.y > 2.9) seen.house1 = true;
-    const inPraca = h.x > -7.6 && h.y < 0.6 && tOf(h.x, h.z) > 0.6 && tOf(h.x, h.z) < 11.8 && h.z < 7.4;
-    if (inPraca && !seen.praca) { seen.praca = true; F.checkpoint = 'praca'; }
-    if (seen.praca || clear.rua) startGroup('praca');
+    const onCart = h.y > CART.y - 0.2 && h.x > CART.minx - 0.1 && h.x < CART.maxx + 0.1 && h.z > CART.minz - 0.1 && h.z < CART.maxz + 0.1;
+    if (onCart && !seen.cart) { seen.cart = true; if (F.checkpoint === 'rua' || F.checkpoint === 'telhado') F.checkpoint = 'carroca'; }
+    const inPraca = h.x > barX(h.z) + 0.3 && h.y < 0.6 && tOf(h.x, h.z) > 0.6 && tOf(h.x, h.z) < 11.8;
+    if (inPraca && !seen.praca) { seen.praca = true; if (F.checkpoint !== 'jaula') F.checkpoint = 'praca'; }
+    // os do dado acordam quando ele pisa na praça perto da mesa (ou quando cai em cima de um)
+    if (inPraca && Math.hypot(h.x - TABLE.x, h.z - TABLE.z) < 4.5) startGroup('dados');
+    // ---- tiro com roteiro: o escopeteiro erra o herói e acerta o barril junto dos dois da praça ----
+    shotUpdate(dt, h, inPraca);
     if (clear.praca) startGroup('escopeta');
-    if (clear.escopeta || (clear.praca && Math.hypot(h.x - CAGE.x, h.z - CAGE.z) < 3.5)) startGroup('jaula');
+    if (clear.escopeta || (clear.praca && Math.hypot(h.x - CAGE.x, h.z - CAGE.z) < 2.2)) startGroup('jaula');
     if (clear.escopeta && F.checkpoint !== 'jaula' && F.checkpoint !== 'fuga') F.checkpoint = 'jaula';
 
     // ---- jaula: segurar 1,5 s para soltar ----
@@ -222,6 +359,26 @@ export function createPhase1(THREE, api) {
       } else F.cageHold = Math.max(0, F.cageHold - dt * 2);
     } else F.cageHold = 0;
 
+    // ---- v15: fogo no feno do portão (só depois do sino) ----
+    // (se o feno já pegou fogo por outro motivo, por exemplo a explosão do barril, conta como aceso)
+    if (freed && !hayLit && api.fireNear && HAY_GATE.some((q) => api.fireNear(q.x, q.z, 0.4))) { hayLit = true; hayT = 0; }
+    if (freed && !hayLit && !api.riding() && h.y < 0.5) {
+      const q = nearestHay(h);
+      if (Math.hypot(q.x - h.x, q.z - h.z) < 1.7) {
+        F.context = 'fogo';
+        if (api.actPressed && api.actPressed()) {
+          hayLit = true; hayT = 0;
+          for (const p of HAY_GATE) if (api.ignite) api.ignite(p.x, 0.4, p.z);
+          if (api.sound) api.sound('fogo-acende', 1);
+        }
+      }
+    }
+    if (hayLit) {
+      hayT += dt;
+      // os reforços que ainda estão do lado de fora param diante do fogo
+      for (const en of combat.enemies) if (en.group === 'sino' && en.alive && tOf(en.x, en.z) > 12.3) combat.halt(en.i);
+    }
+
     // ---- carpinteiro ----
     carpUpdate(dt);
     // ---- sino ----
@@ -235,7 +392,7 @@ export function createPhase1(THREE, api) {
         }
         api.shake(0.05);
       }
-      if (bellT > 0.8) startGroup('sino');
+      if (bellT > 3.2) startGroup('sino'); // os de fora acordam; com o feno aceso ficam parados lá fora
     }
 
     // ---- fim: a cavalo, do outro lado do portão ----
@@ -263,24 +420,61 @@ export function createPhase1(THREE, api) {
     const e = (g) => { const x = enemyOf(g); if (x) setObj(x.x, 2.75, x.z); return !!x; };
     if (!clear.rua) { e('rua'); F.stage = 'rua'; return; }
     if (!seen.praca) {
-      if (!seen.roof) {
+      if (!seen.roof && !seen.cart) {
         F.stage = 'corda';
         if (api.rope && api.rope.ready) setObj(api.rope.stake.x + 0.3, 2.3, api.rope.stake.z);
         else setObj(-11.3, 2.6, -3.8); // caixotes da casa 1
         return;
       }
-      if (!seen.house1) { F.stage = 'telhados'; setObj(-14.0, 4.6, -4.8); return; }
-      F.stage = 'telhados'; setObj(-3.2, 2.4, 2.2); return;
+      F.stage = 'telhados';
+      if (!seen.cart) { setObj((CART.minx + CART.maxx) / 2, CART.y + 1.0, (CART.minz + CART.maxz) / 2); return; }
+      // em cima da carroça: a seta aponta o guarda de baixo (cair em cima derruba)
+      const d = enemyOf('dados');
+      if (d) setObj(d.x, 2.75, d.z); else setObj(-5.4, 2.4, 3.6);
+      return;
     }
-    if (!clear.praca) { F.stage = 'praca'; return; } // na luta, sem seta
+    if (!clear.dados) { F.stage = 'dados'; return; } // na luta, sem seta
+    if (!clear.praca) { F.stage = 'praca'; if (shotState === 0) setObj(-4.8, 2.4, 4.6); return; }
     if (!clear.escopeta) { F.stage = 'escopeta'; e('escopeta'); return; }
     if (!clear.jaula) { F.stage = 'jaula'; if (!e('jaula')) setObj(CAGE.x, 2.9, CAGE.z); return; }
     if (!freed) { F.stage = 'jaula'; setObj(CAGE.x, 2.9, CAGE.z); return; }
     F.stage = 'fuga';
+    // primeiro o feno do portão (segura os reforços), depois o cavalo e o pulo da cerca
+    if (!hayLit && !api.riding()) { const q = nearestHay(h0()); setObj(q.x, 2.2, q.z); return; }
     if (!api.riding()) {
       const hp = api.horse.root.position;
       setObj(hp.x, 2.9, hp.z);
-    } else setObj(GATE_OUT.x, 2.6, GATE_OUT.z);
+    } else setObj(HOP_AT.x, 2.2, HOP_AT.z);
+  }
+  function h0() { return api.heroPos(); }
+  function nearestHay(h) {
+    let b = HAY_GATE[0], bd = 1e9;
+    for (const q of HAY_GATE) { const d = Math.hypot(q.x - h.x, q.z - h.z); if (d < bd) { bd = d; b = q; } }
+    return b;
+  }
+
+  // v15: o escopeteiro mira no herói e o tiro passa e pega o barril perto dos dois guardas da praça
+  function shotUpdate(dt, h, inPraca) {
+    if (shotState === 2) return;
+    if (!clear.dados || !inPraca) return;
+    if (shotState === 0) {
+      shotT += dt;
+      const dk = Math.hypot(h.x - KEG_P.x, h.z - KEG_P.z);
+      const dk2 = Math.hypot(h.x + 1.95, h.z - 7.25);
+      const safe = dk > 3.6 && dk2 > 3.6;
+      const keg = api.kegAt ? api.kegAt(KEG_P.x, KEG_P.z) : null;
+      const musk = combat.enemies.findIndex((x) => x.group === 'escopeta' && x.alive);
+      if (keg && musk >= 0 && safe && (dk < 8 || shotT > 2.5)) {
+        if (combat.scriptShot(musk, { x: keg.x, y: 0.45, z: keg.z }, 1.1)) { shotState = 1; shotT = 0; }
+      } else if (!keg || musk < 0 || shotT > 9) {
+        // sem barril (já estourou) ou o herói não sai de perto: a luta da praça segue como antes
+        shotState = 2; startGroup('praca');
+      }
+    } else if (shotState === 1) {
+      shotT += dt;
+      // depois do tiro: o escopeteiro já está na luta; os dois da praça (se sobrou alguém) também
+      if (shotT > 1.6) { shotState = 2; startGroup('praca'); startGroup('escopeta'); }
+    }
   }
 
   function free() {
@@ -288,6 +482,8 @@ export function createPhase1(THREE, api) {
     F.checkpoint = 'jaula';
     carp.state = 'sai'; carp.t = 0; escI = 0;
     bellT = 0;
+    if (api.sound) api.sound('sino', 1);
+    if (api.sound) api.sound('jaula', 1);
     for (let k = 0; k < 14; k++) {
       const a = Math.random() * Math.PI * 2;
       emit({ x: CAGE.x, y: 1.1, z: CAGE.z, vx: Math.cos(a) * 2, vy: 1 + Math.random() * 2, vz: Math.sin(a) * 2, max: 0.5, size: 0.18, r: 1, gr: 0.85, b: 0.5, glyph: k & 1 ? GL.dot : GL.star, grav: 1 });
@@ -316,7 +512,7 @@ export function createPhase1(THREE, api) {
     if (carp.state === 'preso') { cRig.neck.rotation.x += 0.35; cRig.chest.rotation.x += 0.12; }
   }
 
-  F.stats = () => ({ stage: F.stage, hp: F.hp, checkpoint: F.checkpoint, clear: { ...clear }, freed, seen: { ...seen }, deaths: F.deaths, time: F.time });
-  F._debug = { cage: CAGE, gate: GATE_OUT, free, clear, started, seen, CPS, tOf };
+  F.stats = () => ({ stage: F.stage, hp: F.hp, checkpoint: F.checkpoint, clear: { ...clear }, freed, seen: { ...seen }, deaths: F.deaths, time: F.time, shot: shotState, hayLit, teach: { ...teach } });
+  F._debug = { cage: CAGE, gate: GATE_OUT, free, clear, started, seen, CPS, tOf, PT, cart: CART, plank: PLANK, table: TABLE, keg: KEG_P, hay: HAY_GATE, hopAt: HOP_AT, barX, teach };
   return F;
 }

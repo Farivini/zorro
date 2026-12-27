@@ -131,7 +131,7 @@ export function createAsciiPipeline(THREE, renderer, atlas, opts = {}) {
     sat: 0.32, satHi: 0.55, densMin: 0.1, dens0: 0.18, dens1: 0.8,
     // v14: legibilidade no celular. minCellCss = menor letra do cenário em px CSS (antes caía para 3 a 4 px);
     // ground = chão calmo; outline = largura do contorno escuro dos personagens (m), 0 desliga
-    minCellCss: 7, ground: 1, outline: 0.028,
+    minCellCss: 7, ground: 1, outline: 0, // v15: contorno escuro desligado (piorou a leitura no celular)
     ...opts,
   };
   const bg = new THREE.Color(0, 0, 0);

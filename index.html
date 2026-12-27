@@ -4,8 +4,8 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <meta name="theme-color" content="#060a13">
-<meta name="description" content="Cena de teste: um espadachim mascarado desenhado com letras ASCII coladas em 3D.">
-<title>O mascarado em ASCII</title>
+<meta name="description" content="El Enmascarado: um espadachim mascarado desenhado com letras ASCII coladas em 3D.">
+<title>El Enmascarado</title>
 </head>
 <body>
 <canvas id="c"></canvas>
@@ -26,8 +26,21 @@
     <button id="jump" class="act" aria-label="Pular">^<small>pular</small></button>
     <button id="parry" class="act" aria-label="Defender (segure)">=<small>defender</small></button>
     <button id="dodge" class="act" aria-label="Esquivar">~<small>esquiva</small></button>
-    <button id="mount" class="act" aria-label="Montar ou descer do cavalo" hidden>n<small>montar</small></button>
+    <button id="kick" class="act" aria-label="Chute (desequilibra o guarda)">v<small>chute</small></button>
+    <button id="mount" class="act" aria-label="Ação: montar, corda, soltar, assobiar" hidden>!<small>montar</small></button>
   </div>
+  <div id="life" hidden aria-label="vida"></div>
+  <div id="goal" hidden aria-hidden="true">&gt;</div>
+  <div id="tip" hidden></div>
+  <div id="title" hidden><b>El Enmascarado</b><span>uma noite na vila</span></div>
+  <div id="fade"></div>
+  <div id="end" hidden><div><b>O carpinteiro está livre</b><p id="endStats"></p><button id="again">jogar de novo</button></div></div>
+  <div id="rot" hidden><pre>
+ .-------------.
+ |  .-------.  |
+ |  |  :::  |  |o
+ |  '-------'  |
+ '-------------'</pre><b>Gire o celular</b><span>El Enmascarado se joga com o celular deitado</span></div>
   <div id="msg">carregando as letras…</div>
   <div id="fps" hidden></div>
   <div id="posture" hidden><i></i></div>

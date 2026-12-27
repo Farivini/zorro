@@ -46,6 +46,7 @@ const ASCII_FRAG = `
   uniform vec2 uWater; // v7: letras de água (onda, igual)
   uniform float uAlign; uniform vec2 uId0; uniform vec2 uLowN; uniform vec2 uX0;
   uniform vec4 uBlast; // v11: clarão local da explosão (centro na tela em px, raio em px, força)
+  uniform float uOut; //  v13: 0..1 as letras somem uma a uma (derrota na fase)
   float hash(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
   // prende a amostra dentro da área desenhada (fora dela a textura tem sobra preta, que virava uma coluna de | na borda)
   vec3 lowAt(vec2 uv){ uv = clamp(uv, uLowTexel, 1.0 - uLowTexel); return pow(max(texture2D(uLow, uv * uLowScale).rgb, vec3(0.0)), vec3(0.4545)); }
@@ -83,7 +84,7 @@ const ASCII_FRAG = `
     // v6: a luz decide a densidade. No escuro sobram poucas letras (espalhadas, sempre as mesmas
     // no mundo, então não piscam ao andar); na luz a grade fica cheia. Bordas resistem mais.
     float keep = mix(mix(uDens.x, 1.0, fb), 1.0, smoothstep(uDens.y, uDens.z, b)) + (edge ? 0.35 : 0.0) + wet * 0.3;
-    bool show = hash(id - uShift + vec2(31.7, 11.3)) < keep;
+    bool show = hash(id - uShift + vec2(31.7, 11.3)) < keep && hash(id - uShift + vec2(7.3, 51.1)) >= uOut;
     if (wet > 0.5 && cls > 0.0) slot = hash(id - uShift + 3.3) > 0.72 ? uWater.y : uWater.x;
     else if (edge) {
       float a = atan(ly, lx); // direção do gradiente; a letra segue a borda (perpendicular)
@@ -108,6 +109,7 @@ const ASCII_FRAG = `
     o += vec3(1.0, 0.92, 0.7) * (fb * fb * 0.16); // v11: o fundo da célula acende junto no clarão
     vec2 v = p / uRes - 0.5;
     o *= mix(1.0, 1.0 - uVignette, smoothstep(0.35, 0.85, length(v * vec2(1.0, 0.8)) * 1.25));
+    o *= 1.0 - uOut * 0.8;
     gl_FragColor = vec4(o, 1.0);
   }`;
 
@@ -148,7 +150,7 @@ export function createAsciiPipeline(THREE, renderer, atlas, opts = {}) {
       uFill: { value: P.fill }, uVignette: { value: P.vignette },
       uWater: { value: new THREE.Vector2(atlas.named.tilde, atlas.named.eq) },
       uSat: { value: P.sat }, uSatHi: { value: P.satHi }, uDens: { value: new THREE.Vector3(P.densMin, P.dens0, P.dens1) },
-      uBlast: { value: new THREE.Vector4(0, 0, 1, 0) },
+      uBlast: { value: new THREE.Vector4(0, 0, 1, 0) }, uOut: { value: 0 },
       uAlign: { value: P.align ? 1 : 0 }, uId0: { value: new THREE.Vector2() }, uLowN: { value: new THREE.Vector2(1, 1) }, uX0: { value: new THREE.Vector2() },
     },
     vertexShader: QUAD_VERT, fragmentShader: ASCII_FRAG, depthTest: false, depthWrite: false,
@@ -227,6 +229,7 @@ export function createAsciiPipeline(THREE, renderer, atlas, opts = {}) {
       tmpV.set(bl.x, bl.y, bl.z).project(camera);
       u.uBlast.value.set((tmpV.x * 0.5 + 0.5) * W, (tmpV.y * 0.5 + 0.5) * H, bl.r / Math.max(frame.worldPerPx, 1e-5), bl.s);
     } else u.uBlast.value.w = 0;
+    u.uOut.value = frame.fade || 0;
 
     const prevAuto = renderer.autoClear;
     const prevBg = scene.background;

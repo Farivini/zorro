@@ -392,7 +392,7 @@ export function createSlash(THREE, opts = {}) {
     hits: 0, //          conta os contatos (cada golpe soma 1 no quadro do contato); quem usa compara com o valor anterior
     hitKind: -1, //      índice (STRIKES) do último golpe que fez contato (0,1,2 combo; 3 contra-ataque; v8: 4..8)
     hitStep: -1, //      v8: passo do combo desse contato (0,1,2) ou 3 (resposta/afundo)
-    action: null, //     ação na tela: 'guard' | 'deflect' | 'block' | 'dodge' | 'hit' | 'stagger' | 'down' | 'windup'
+    action: null, //     ação na tela: 'guard' | 'deflect' | 'block' | 'dodge' | 'hit' | 'stagger' | 'down' | 'windup' | v13: 'kick'
     //                   | v8: 'bind' (lâminas presas) | 'broken' (guarda quebrada) | null
     actionT: 0, //       tempo (s) dentro da ação
     guardHeld: false, // quem chama põe true enquanto segura defender (a guarda fica levantada)
@@ -991,6 +991,18 @@ export function createSlash(THREE, opts = {}) {
   // tipo da reação por golpe do herói (STRIKES) e por ataque do inimigo
   const HIT_TYPE = { 0: 'alto', 1: 'lado', 2: 'sobe', 3: 'alto', 4: 'fura', 5: 'lado', 6: 'alto', 7: 'fura', 8: 'alto',
     alto: 'alto', estocada: 'fura', duplo: 'lado', finta: 'alto' };
+  // v13: chute de frente (desequilibra o inimigo): recolhe o joelho, estica a perna com o corpo para trás e
+  // volta ao en garde; a espada fica na guarda. ~0,5 s, contato aos 0,17 s.
+  const A_KICK1 = mkA({ ...EG, st: 0.5, p: [-0.1, 0, 0], s: [-0.06, 0, 0], ff: 0.2, lfR: 0.4, hd: -0.03 });
+  const A_KICK2 = mkA({ ...EG, st: 0.5, p: [-0.24, 0, 0], s: [-0.12, 0, 0], c: [-0.06, 0, 0], ff: 0.7, lfR: 0.36, hd: -0.08 });
+  const A_KICK3 = mkA({ ...EG, st: 0.5, p: [-0.08, 0, 0], ff: 0.22, lfR: 0.16 });
+  S.kick = function () {
+    begin('kick', 0.3, 0.18, 0, 0);
+    key(0, 0.1, A_KICK1, 1);
+    key(1, 0.17, A_KICK2, 1);
+    key(2, 0.3, A_KICK3, 0);
+    key(3, 0.5, A_STANCE, 0);
+  };
   // Desequilíbrio depois de ser aparado (inimigo): (fx,fz) = de onde veio a força.
   S.stagger = function (fx, fz, face, dur) {
     toLocal(fx, fz, face);

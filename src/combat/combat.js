@@ -119,6 +119,12 @@ export function createCombat(THREE, ctx) {
     ballMax: 60, //          m
     ballDmg: 1, ballPosture: 0.3,
     forceMisfire: null, //   só testes: true/false força a falha
+    // v13: chute (desequilibra e abre a resposta em corte alto que racha a cabeça)
+    kickHit: 0.17, //        s do aperto até o pé chegar
+    kickReach: 1.75, //      m
+    kickCone: 0.35, //       cos do cone (~70°)
+    kickCD: 0.9, //          s entre chutes
+    kickWin: 1.1, //         s de resposta depois do chute
   };
   if (ctx.params) Object.assign(P, ctx.params);
 
@@ -209,8 +215,10 @@ export function createCombat(THREE, ctx) {
   let mWarnM = null, mHotM = null; // v11: aviso no cano (sem a letra fixa da lâmina)
   for (let i = 0; i < spawns.length; i++) {
     const isM = !!spawns[i].musket;
-    const look = isM ? MUSKET_LOOK : LOOKS[i % LOOKS.length];
-    const tname = isM ? 'cauteloso' : ttls[i % ttls.length];
+    // v13: o spawn pode escolher o temperamento (vinho = agressivo, azul = cauteloso)
+    const sT = spawns[i].temper;
+    const look = isM ? MUSKET_LOOK : sT === 'agressivo' ? LOOKS[0] : sT === 'cauteloso' ? LOOKS[1] : LOOKS[i % LOOKS.length];
+    const tname = isM ? 'cauteloso' : sT || ttls[i % ttls.length];
     const tp = typeof tname === 'object' ? Object.assign({}, TEMPERS.agressivo, tname) : TEMPERS[tname] || TEMPERS.agressivo; // objeto: só testes
     const rig = ctx.createRig(THREE, ctx.mat, C, isM ? { look, matCache: cache, musket: true } : { look, matCache: cache });
     if (isM && !mWarnM) {
@@ -254,6 +262,9 @@ export function createCombat(THREE, ctx) {
       muzzle: isM ? new THREE.Vector3(sx, 1.5, sz) : null, pan: isM ? new THREE.Vector3(sx, 1.5, sz) : null,
       mp: isM ? { pos: new THREE.Vector3(), q: new THREE.Quaternion(), w: 0, init: false } : null,
       ballSeen: 0,
+      // v13: fases. group = encontro; hold = parado e visível até K.release(group); dormant = invisível até K.wake(group)
+      group: spawns[i].group || null, hold: !!spawns[i].hold, dormant: !!spawns[i].dormant, key: !!spawns[i].key,
+      kickedAt: -1e9,
     });
   }
   const LCTX = { screenRight: { x: 1, z: 0 }, screenUp: { x: 0, z: 1 }, moveScale: 1, lunge: 0 };
@@ -282,6 +293,7 @@ export function createCombat(THREE, ctx) {
   const ball = { on: false, ox: 0, oy: 0, oz: 0, dx: 0, dy: 0, dz: 0, s: 0, end: 0, heroDone: false, from: null, t0: 0,
     hit: { point: new THREE.Vector3(), normal: new THREE.Vector3(), dist: 0, kind: null, prop: null, keg: null } };
   let kbVx = 0, kbVz = 0, kbT = 0;
+  let kickT = -1e9, kickPending = false;
 
   const K = {
     params: P,
@@ -405,6 +417,14 @@ export function createCombat(THREE, ctx) {
         const t = attacker || nearestEnemy(4.5);
         if (t) faceTo(t.x, t.z, 0.35);
       }
+    }
+    // v13: chute (não com a guarda quebrada nem no meio de outro golpe)
+    if (input.kick && !broken && !HS.counterActive && !HS.dashing && now - kickT > P.kickCD && !(act === 'hit' && HS.actionT < 0.28)) {
+      kickT = now; kickPending = true;
+      const t = nearestEnemy(2.6);
+      if (t) faceTo(t.x, t.z, 0.3);
+      HS.kick();
+      ev('chutou');
     }
     if (input.dodge && !HS.counterActive && !(act === 'dodge' && HS.actionT < 0.28) && !(broken && HS.actionT < P.brokenDodge)) {
       const mx = input.mx || 0, my = input.my || 0;
@@ -701,6 +721,8 @@ export function createCombat(THREE, ctx) {
     e.slash.setStance(0, 0, 0);
     e.slash.down(fx, fz, e.face, variant);
     if (cuts) cutDown(e, fx, fz, counter || variant === 2);
+    // v13: resposta logo depois do chute: o corte alto racha a cabeça
+    if (counter && now - e.kickedAt < P.kickWin + 0.8) { if (cuts) headSplit(e, fx, fz); ev('rachou', e.i); }
     if (attacker === e) endAttack(e, 0.6);
     if (counterE === e) { counterE = null; counterUntil = -1e9; }
     K.alive--;
@@ -709,6 +731,61 @@ export function createCombat(THREE, ctx) {
     onClash(px, 1.3, pz, counter || K.alive <= 0 ? 1.0 : 0.7, -fx, -fz, e.root);
     onEnemyDown(e.i);
     ev(counter ? 'derrubou-contra' : 'derrubou', e.i, DEATH[variant]);
+  }
+
+  // v13: o corte alto depois do chute abre a cabeça de cima a baixo (fenda de letras faltando, lascas
+  // claras e o chapéu partido voando); a cabeça fica no lugar, rachada
+  function headSplit(e, fx, fz) {
+    const R = e.rig, own = R.cut;
+    e.root.updateMatrixWorld(true);
+    R.head.getWorldPosition(cutP);
+    if (R.hat && R.hat.visible) cuts.sever(R.hat, { x: -fx * 0.6, y: 4.2, z: -fz * 0.6 }, 14, own);
+    const px = -fz * 0.012, pz = fx * 0.012;
+    for (let k = 0; k < 6; k++) {
+      const y = cutP.y + 0.16 - k * 0.07;
+      // fenda um pouco torta: o corte desce em diagonal leve
+      kickP.set(cutP.x + fx * 0.05 + px * (k - 2.5), y, cutP.z + fz * 0.05 + pz * (k - 2.5));
+      cuts.wound(R.meshes, kickP, 0.075);
+    }
+    cuts.partColor(R.coatMat, cutCol);
+    cuts.chip(cutP.x, cutP.y + 0.05, cutP.z, 26, -fx, -fz, 1.4, cutCol, 0.15);
+    for (let k = 0; k < 14; k++) {
+      const a = rnd() * Math.PI * 2;
+      spark(cutP.x, cutP.y + 0.1, cutP.z, Math.cos(a) * 1.4 - fx, 1.5 + rnd() * 2, Math.sin(a) * 1.4 - fz, 0.5, 0.2, 0.95, 0.92, 0.85, k & 1 ? GL.bar : GL.colon, 1);
+    }
+  }
+  const kickP = new THREE.Vector3();
+  // o pé chegou: o inimigo na frente perde o equilíbrio (mesmo defendendo ou mirando), larga o ataque e abre
+  // uma resposta longa em corte alto
+  function kickLands() {
+    const fx = Math.sin(hface), fz = Math.cos(hface);
+    let best = null, bd = P.kickReach;
+    for (const e of enemies) {
+      if (!e.alive || e.state === 'down' || e.state === 'gone' || e.state === 'idle') continue;
+      const dx = e.x - hx, dz = e.z - hz, d = Math.hypot(dx, dz);
+      if (d > bd || (d > 0.3 && (dx * fx + dz * fz) / d < P.kickCone)) continue;
+      best = e; bd = d;
+    }
+    if (!best) { ev('chute-no-ar'); return; }
+    const e = best;
+    const dx = hx - e.x, dz = hz - e.z, d = Math.hypot(dx, dz) || 1, gx = dx / d, gz = dz / d;
+    if (bindE === e) releaseBind();
+    if (attacker === e) endAttack(e, 0.6);
+    if (musketE === e) cancelAim(e);
+    e.riposteAt = -1;
+    e.kickedAt = now;
+    e.flashT = 0.08;
+    e.slash.stagger(gx, gz, e.face, P.staggerT * 1.3);
+    e.state = 'stagger'; e.t = 0;
+    e.counterHint = 8; // corte alto
+    counterE = e; counterUntil = now + P.kickWin;
+    const px = e.x + gx * 0.4, pz = e.z + gz * 0.4;
+    for (let k = 0; k < 10; k++) {
+      const a = rnd() * Math.PI * 2;
+      spark(px, 0.9 + rnd() * 0.3, pz, Math.cos(a) * 1.2 - gx * 1.5, 0.6 + rnd(), Math.sin(a) * 1.2 - gz * 1.5, 0.35, 0.2, 0.85, 0.8, 0.72, k & 1 ? GL.dot : GL.tick, 1);
+    }
+    onClash(px, 1.0, pz, 0.5, -gx, -gz, e.root);
+    ev('chute', e.i);
   }
 
   // ---------- choque de espadas ----------
@@ -1113,7 +1190,7 @@ export function createCombat(THREE, ctx) {
       }
       case 'stagger':
         stanceMove(e, dt, 0, 0, 1.5);
-        if (e.t > P.staggerT && counterTarget !== e) { e.state = 'recover'; e.t = 0; }
+        if (e.t > (now - e.kickedAt < P.kickWin + 0.05 ? P.kickWin : P.staggerT) && counterTarget !== e) { e.state = 'recover'; e.t = 0; }
         break;
       case 'down':
         S.setStance(0, 0, 0);
@@ -1707,21 +1784,43 @@ export function createCombat(THREE, ctx) {
     heroOk = (hi.state == null || hi.state === 'ground') && !hi.busy;
 
     // acordar / soltar
+    // v13: quem está segurado (hold, até K.release) não acorda; acordando um guarda de um encontro (group),
+    // acordam só os do mesmo encontro (sem group: todos, como antes)
     if (!engaged) {
+      let trig = null;
       for (const e of enemies) {
-        if (e.alive && (e.state === 'idle' || e.state === 'return') && distHero(e) < P.aggro) { engaged = true; break; }
+        if (e.alive && !e.hold && (e.state === 'idle' || e.state === 'return') && distHero(e) < P.aggro) { trig = e; break; }
       }
-      if (engaged) {
+      if (trig) {
+        engaged = true;
         nextAttackAt = now + P.firstGap;
         musketNext = now + P.mFirst;
         fightAttacks = 0;
-        for (const e of enemies) if (e.alive && (e.state === 'idle' || e.state === 'return')) { e.state = 'approach'; e.t = 0; }
-        ev('acordaram');
+        for (const e of enemies) {
+          if (e.alive && !e.hold && (e.state === 'idle' || e.state === 'return') && (!trig.group || e.group === trig.group)) { e.state = 'approach'; e.t = 0; }
+        }
+        ev('acordaram', trig.group);
       }
     } else {
+      if (P.phase) {
+        // v13: na fase, outro encontro que chega perto entra na luta (os do mesmo encontro juntos)
+        for (const e of enemies) {
+          if (!e.alive || e.hold || e.state !== 'idle' || distHero(e) >= P.aggro) continue;
+          for (const o of enemies) if (o.alive && !o.hold && o.state === 'idle' && (!e.group || o.group === e.group)) { o.state = 'approach'; o.t = 0; }
+          if (e.musket) musketNext = Math.max(musketNext, now + P.mFirst);
+          ev('acordaram', e.group);
+        }
+      }
       let anyNear = false;
-      for (const e of enemies) if (e.alive && distHero(e) < P.leash) anyNear = true;
-      if (!anyNear && K.alive > 0) {
+      for (const e of enemies) if (e.alive && distHero(e) < P.leash && !(P.phase && e.state === 'idle')) anyNear = true;
+      if (!anyNear && P.phase) {
+        // v13: na fase ninguém mais acordado (caíram ou ficaram parados): a luta acaba, sem voltar ninguém
+        engaged = false;
+        if (bindE) releaseBind();
+        if (musketE) cancelAim(musketE);
+        for (const e of enemies) if (e.alive && e.state !== 'idle') { endAttack(e); e.state = 'return'; e.t = 0; e.riposteAt = -1; }
+        ev('soltaram');
+      } else if (!anyNear && K.alive > 0) {
         engaged = false;
         if (bindE) releaseBind();
         if (musketE) cancelAim(musketE);
@@ -1733,6 +1832,8 @@ export function createCombat(THREE, ctx) {
     parryLines();
     heroEnGarde(dt);
     heroInput(input);
+    if (kickPending && HS.action !== 'kick') kickPending = false; // apanhou, esquivou ou defendeu no meio: o chute não sai
+    if (kickPending && now - kickT >= P.kickHit) { kickPending = false; if (heroOk) kickLands(); }
     if (HS.hits !== heroHitsSeen) { heroHitsSeen = HS.hits; heroContact(HS.hitKind, HS.hitStep); }
     // resposta acabou (ou foi cancelada) sem acertar: solta o alvo para ele sair do cambaleio
     if (counterTarget && !HS.counterActive) counterTarget = null;
@@ -1919,10 +2020,8 @@ export function createCombat(THREE, ctx) {
     return circOut;
   };
 
-  K.reset = function () {
-    if (bindE) releaseBind();
-    gInit = false;
-    for (const e of enemies) {
+  // volta um guarda ao spawn, inteiro (letras aparecendo no lugar)
+  function revive(e) {
       e.alive = true; e.hp = P.hp; e.x = e.spawn.x; e.z = e.spawn.z; e.state = 'idle'; e.t = 0;
       e.vx = 0; e.vz = 0; e.hot = false; e.pending = false; e.flashT = 0; e.blockRow = 0; e.dIdx = 0; e.riposteAt = -1;
       e.R = e.Rgoal = e.musket ? P.mDist : e.T.ring[0] + (e.T.ring[1] - e.T.ring[0]) * ((e.i * 0.37) % 1);
@@ -1941,15 +2040,57 @@ export function createCombat(THREE, ctx) {
         const a = rnd() * Math.PI * 2;
         spark(e.x + Math.cos(a) * 0.4, 0.2 + rnd() * 1.6, e.z + Math.sin(a) * 0.4, 0, 0.4, 0, 0.6, 0.22, 0.7, 0.75, 0.85, LET[(rnd() * LET.length) | 0], 0);
       }
-    }
-    K.alive = enemies.length;
+      e.kickedAt = -1e9;
+  }
+  function calm() {
+    if (bindE) releaseBind();
     engaged = false; attacker = null; lastAttacker = null; counterE = null; counterTarget = null; faceTrack = null;
     faceGoal = null; assistUntil = 0; counterUntil = -1e9; dashTarget = null;
     respawnAt = -1;
     posture = 1; brokenUntil = -1e9;
     musketE = null; ball.on = false; kbT = 0;
+  }
+  K.reset = function () {
+    gInit = false;
+    for (const e of enemies) {
+      if (e.dormant) continue; // v13: quem ainda não entrou na fase continua fora
+      revive(e);
+    }
+    K.alive = 0;
+    for (const e of enemies) if (e.alive) K.alive++;
+    calm();
     if (K.onReset) K.onReset();
   };
+  // v13: fases (encontros). release(g): os segurados do encontro g passam a acordar quando o herói chega perto.
+  // wake(g): os dormentes de g entram (aparecem no spawn) e acordam pelo mesmo critério. retry(lista): o herói
+  // voltou a um ponto de volta: os encontros da lista voltam inteiros ao spawn e a luta acaba (os outros ficam
+  // como estão). left(g): quantos de g ainda estão de pé.
+  function hide(e) {
+    e.alive = false; e.state = 'gone'; e.root.visible = false;
+    if (e.blob) e.blob.visible = false;
+  }
+  for (const e of enemies) if (e.dormant) hide(e);
+  K.alive = 0;
+  for (const e of enemies) if (e.alive) K.alive++;
+  K.release = function (g) { for (const e of enemies) if (e.group === g) e.hold = false; };
+  K.wake = function (g) {
+    for (const e of enemies) {
+      if (e.group !== g || !e.dormant) continue;
+      e.dormant = false; e.hold = false;
+      revive(e);
+      K.alive++;
+    }
+  };
+  K.retry = function (groups) {
+    for (const e of enemies) {
+      if (e.dormant || !groups.includes(e.group)) continue;
+      if (!e.alive) K.alive++;
+      revive(e);
+    }
+    calm();
+  };
+  K.left = function (g) { let n = 0; for (const e of enemies) if (e.group === g && e.alive) n++; return n; };
+  K.sleeping = function (g) { for (const e of enemies) if (e.group === g && (e.dormant || e.hold)) return true; return false; };
 
   // pose inicial (antes do primeiro quadro)
   for (const e of enemies) {

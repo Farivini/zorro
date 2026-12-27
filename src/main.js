@@ -51,6 +51,7 @@ const opt = {
   cuts: params.get('cortes') !== '0', // ?cortes=0 tira os pedaços e as lascas dos cortes
   explosions: params.get('explosoes') !== '0', // ?explosoes=0 tira explosões e peças quebrando (v11)
   fire: params.get('fogo') !== '0', // ?fogo=0 tira o fogo que se espalha (v12)
+  phase: params.get('livre') !== '1', // v13: fase 1 (A praça); ?livre=1 volta à cena livre de antes
   onHit: (n, strong) => {
     hud.dummy = n; drawHud();
     $('slash').classList.add('hit');
@@ -115,7 +116,15 @@ function adapt(dt) {
 
 // ---------- teclado ----------
 const keys = new Set();
-if (!isCoarse) $('hint').textContent = 'WASD anda, Shift corre, espaço pula, J golpe, K defende (segure), L esquiva, E monta, roda dá zoom.';
+if (!isCoarse) $('hint').textContent = 'WASD anda, Shift corre, espaço pula, J golpe, K defende (segure), L esquiva, F chuta, E ação (monta, corda, solta), roda dá zoom.';
+const P1 = game.phase; // v13: fase 1 ligada (null na cena livre)
+if (P1) {
+  $('info').querySelector('b').textContent = 'El Enmascarado';
+  $('info').childNodes.forEach((n) => { if (n.nodeType === 3) n.textContent = ''; });
+  $('hint').hidden = true; $('hits').hidden = true;
+  $('info').querySelectorAll('br').forEach((n) => n.remove());
+  $('life').hidden = false;
+}
 function keyAxes() {
   let x = 0, y = 0;
   if (keys.has('KeyA') || keys.has('ArrowLeft')) x -= 1;
@@ -131,7 +140,8 @@ addEventListener('keydown', (e) => {
   if (e.code === 'Space') { if (once) game.input.jump = true; e.preventDefault(); return; }
   if (e.code === 'KeyK') { if (once) game.input.parry = true; keys.add(e.code); return; }
   if (e.code === 'KeyL' || e.code === 'KeyQ') { if (once) game.input.dodge = true; return; }
-  if (e.code === 'KeyE') { if (once) game.input.mount = true; return; }
+  if (e.code === 'KeyE') { if (once) game.input.act = true; keys.add(e.code); return; }
+  if (e.code === 'KeyF') { if (once) game.kick(); return; }
   if (e.key === '+' || e.key === '=') { game.zoomBy(1.15); return; }
   if (e.key === '-' || e.key === '_') { game.zoomBy(1 / 1.15); return; }
   if (e.code.startsWith('Arrow')) e.preventDefault();
@@ -173,7 +183,11 @@ function press(id, fn) {
 }
 press('jump', () => { game.input.jump = true; });
 press('dodge', () => { game.input.dodge = true; });
-press('mount', () => { game.input.mount = true; });
+// v13: botão de contexto: tocar faz a ação (montar, corda, assobio); segurar abre a jaula
+let actTouch = false;
+press('mount', () => { game.input.act = true; actTouch = true; });
+for (const ev of ['pointerup', 'pointercancel', 'pointerleave']) $('mount').addEventListener(ev, () => { actTouch = false; });
+press('kick', () => game.kick());
 press('parry', () => { game.input.parry = true; parryTouch = true; });
 for (const ev of ['pointerup', 'pointercancel', 'pointerleave']) $('parry').addEventListener(ev, () => { parryTouch = false; });
 $('run').addEventListener('click', () => { runOn = !runOn; $('run').setAttribute('aria-pressed', runOn ? 'true' : 'false'); });
@@ -201,6 +215,89 @@ let fpsAcc = 0, fpsN = 0;
 
 // ---------- laço ----------
 const mountEl = $('mount'), mountLbl = mountEl.querySelector('small');
+const rotEl = $('rot');
+// ---------- v13: HUD da fase (vida, seta, dicas, título, derrota, fim) ----------
+const lifeEl = $('life'), goalEl = $('goal'), tipEl = $('tip'), titleEl = $('title'), fadeEl = $('fade'), endEl = $('end');
+const K_ = isCoarse ? { def: 'defender', gol: 'golpe', chu: 'chute', esq: 'esquiva', pul: 'pular', acao: 'o botão de ação' }
+  : { def: 'defender (K)', gol: 'golpe (J)', chu: 'chute (F)', esq: 'esquiva (L)', pul: 'pular (espaço)', acao: 'ação (E)' };
+const TIPS = {
+  rua: ['O ! em cima do guarda avisa o golpe: segure {def} quando ele ficar branco', 'Logo depois de defender, {gol} responde na hora', '{chu} desequilibra o guarda: chute e corte em seguida'],
+  corda: ['Uma corda desce do terraço da casa: vá até a estaca e use {acao}'],
+  telhados: ['Lá em cima a espada fica na bainha. Pule ({pul}) para o telhado da casa ao lado e segure na beirada', 'Depois desça para a praça, onde estão os guardas'],
+  praca: ['Dois guardas. O ~ é finta: espere o branco para defender', 'O - - > é estocada: {esq} para o lado e responda'],
+  escopeta: ['A linha pontilhada é a mira da escopeta: saia dela ou use {esq} no tiro', 'Um golpe num barril perto dele faz o barril explodir'],
+  jaula: ['O último guarda tem a chave da jaula', 'Segure {acao} na jaula para abrir'],
+  fuga: ['O sino tocou e vêm reforços. Use {acao} para assobiar e chamar o cavalo', 'Monte e saia a galope pelo portão'],
+};
+const fillTip = (t) => t.replace(/\{(\w+)\}/g, (m, k) => K_[k] || m);
+const tipSt = { stage: null, i: 0, t: 0, lines: null };
+let lastHp = -1, endShown = false, endT = 0;
+const vGoal = new THREE.Vector3();
+function phaseHud(dt) {
+  const P = P1;
+  // vida: # cheias, . vazias
+  if (P.hp !== lastHp) {
+    lifeEl.innerHTML = '#'.repeat(P.hp) + '<i>' + '.'.repeat(P.max - P.hp) + '</i>';
+    if (P.hp < lastHp) { lifeEl.classList.remove('hurt'); void lifeEl.offsetWidth; lifeEl.classList.add('hurt'); }
+    lastHp = P.hp;
+  }
+  // título só na abertura
+  const showTitle = P.stage === 'abertura';
+  if (showTitle && titleEl.hidden) titleEl.hidden = false;
+  titleEl.classList.toggle('off', !showTitle || P.time > 3.8);
+  // letras somem na derrota (o shader apaga o cenário; isto escurece o resto)
+  fadeEl.style.opacity = (Math.max(0, P.fade - 0.3) / 0.7 * 0.85).toFixed(3);
+  // botão de ação enchendo enquanto segura na jaula
+  const hold = game.context === 'soltar';
+  mountEl.classList.toggle('hold', hold);
+  if (hold) mountEl.style.setProperty('--hold', P.cageHold.toFixed(3));
+  // dica do trecho: cada linha fica 6,5 s, depois some (uma vez por trecho)
+  let st = P.stage;
+  if (st === 'telhados' && P._debug.seen.house1) st = 'telhados2';
+  if (st === 'jaula' && P._debug.clear.jaula) st = 'jaula2';
+  if (st !== tipSt.stage) {
+    tipSt.stage = st; tipSt.i = 0; tipSt.t = 0;
+    const base = st === 'telhados2' ? TIPS.telhados.slice(1) : st === 'jaula2' ? TIPS.jaula.slice(1) : st === 'jaula' ? TIPS.jaula.slice(0, 1) : TIPS[st];
+    tipSt.lines = base || null;
+    if (tipSt.lines) { tipEl.textContent = fillTip(tipSt.lines[0]); tipEl.hidden = false; tipEl.classList.remove('off'); }
+    else tipEl.classList.add('off');
+  } else if (tipSt.lines) {
+    tipSt.t += dt;
+    if (tipSt.t > 6.5) {
+      tipSt.t = 0; tipSt.i++;
+      if (tipSt.i < tipSt.lines.length) tipEl.textContent = fillTip(tipSt.lines[tipSt.i]);
+      else { tipEl.classList.add('off'); tipSt.lines = null; }
+    }
+  }
+  // seta na borda da tela quando o objetivo está fora do quadro
+  const o = P.objective;
+  let showGoal = false;
+  if (o && !P.lock) {
+    vGoal.set(o.x, o.y, o.z).project(game.camera);
+    const W = window.innerWidth, H = window.innerHeight;
+    const inside = Math.abs(vGoal.x) < 0.92 && Math.abs(vGoal.y) < 0.88;
+    if (!inside) {
+      showGoal = true;
+      const a = Math.atan2(vGoal.y, vGoal.x);
+      const k = Math.min(0.9 / Math.max(Math.abs(Math.cos(a)), 1e-3), 0.84 / Math.max(Math.abs(Math.sin(a)), 1e-3));
+      const sx = (Math.cos(a) * k * 0.5 + 0.5) * W, sy = (0.5 - Math.sin(a) * k * 0.5) * H;
+      goalEl.style.transform = 'translate(' + (sx - 8).toFixed(0) + 'px,' + (sy - 16).toFixed(0) + 'px) rotate(' + (-a).toFixed(3) + 'rad)';
+    }
+  }
+  if (goalEl.hidden === showGoal) goalEl.hidden = !showGoal;
+  // fim
+  if (P.done && !endShown) {
+    endT += dt;
+    if (endT > 1.8) {
+      endShown = true;
+      const t = Math.round(P.done.time), mm = Math.floor(t / 60), ss = String(t % 60).padStart(2, '0');
+      $('endStats').innerHTML = 'tempo ' + mm + ':' + ss + '<br>aparadas ' + P.done.parries + (P.done.deaths ? '<br>quedas ' + P.done.deaths : '');
+      endEl.hidden = false;
+      tipEl.classList.add('off');
+    }
+  }
+}
+$('again').addEventListener('click', () => location.reload());
 const postEl = $('posture'), postBar = postEl.querySelector('i'), slashEl = $('slash');
 let wasBroken = false, wasBind = false, lastPost = -1;
 let last = performance.now();
@@ -212,11 +309,17 @@ function frame(now) {
   game.input.my = joy.on ? joy.y : ky;
   game.input.run = runOn || keys.has('ShiftLeft') || keys.has('ShiftRight') || (joy.on && joy.far);
   game.input.parryHeld = parryTouch || keys.has('KeyK');
-  game.update(dt);
-  // botão de montar só aparece perto do cavalo (ou montado, para descer)
-  const showMount = game.canMount || game.riding;
+  game.input.actHeld = actTouch || keys.has('KeyE');
+  // v13: celular em pé: aviso para deitar e o jogo espera
+  const portrait = isCoarse && window.innerHeight > window.innerWidth * 1.05;
+  if (rotEl.hidden === portrait) rotEl.hidden = !portrait;
+  if (!portrait) game.update(dt);
+  // botão de contexto: só aparece quando tem o que fazer (montar, descer, corda, soltar, assobio)
+  const ctx = game.context;
+  const showMount = !!ctx;
   if (mountEl.hidden === showMount) mountEl.hidden = !showMount;
-  if (showMount) { const t = game.riding ? 'descer' : 'montar'; if (mountLbl.textContent !== t) mountLbl.textContent = t; }
+  if (showMount && mountLbl.textContent !== ctx) mountLbl.textContent = ctx;
+  if (P1) phaseHud(dt);
   // v8: barra de postura (só na luta, quando não está cheia), golpe pulsando no choque, vibração na guarda quebrada
   const d = game.duel;
   const showPost = d.engaged && d.posture < 0.99;

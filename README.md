@@ -25,6 +25,8 @@ Clima: chuva em traços de letras, relâmpago de tempos em tempos (a grade enche
 
 Cortes: a espada tira pedaços dos bonecos. Onde a lâmina passa, as letras do corpo somem (fica o buraco, com a borda clara); golpes fortes soltam o chapéu e o antebraço, e na queda a espada cai da mão. Os pedaços continuam feitos de letras, caem, quicam, rolam e ficam no chão um tempo antes de desmanchar. As lascas voam girando (| / - \\), quicam e ficam no chão como letras do corpo. No boneco de treino o terceiro golpe arranca a cabeça, que volta depois de uns segundos, e os buracos fecham devagar.
 
+Esgrima: a espada tem lâmina que afina até a ponta (um traço `|` no meio, que continua traço em qualquer ângulo), guarda em cruz, punho e pomo; os guardas usam um sabre levemente curvo. Em guarda, o herói fica em en garde (ponta no peito do inimigo, peso no pé de trás, braço livre para cima) e a defesa muda com a linha do ataque (alta, cruzada por cima, baixa). A lâmina vem atrasada no golpe e passa um pouco do ponto (peso da espada); o arco varrido deixa um rastro de letras na direção do corte; a pausa no impacto cresce com a força do golpe e só quem apanha treme; a reação muda com o golpe (estocada dobra a cintura, corte alto joga a cabeça para trás, corte de lado gira o tronco).
+
 Parâmetros na URL: `?cortes=0` tira os pedaços e as lascas, `?chuva=0` tira a chuva e o relâmpago, `?raio=0` só o relâmpago, `?fps=1` mostra fps e resolução, `?fx=0` começa sem brilho, `?dpr=1.5` fixa a resolução, `?vib=0` tira a vibração no acerto.
 
 ## Como a imagem é feita

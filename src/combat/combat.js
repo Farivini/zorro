@@ -563,7 +563,7 @@ export function createCombat(THREE, ctx) {
         e.state = 'block'; e.t = 0;
         burst(px, py + 0.15, pz, 10, 0.7, true);
         clashMark(px, py + 0.15, pz, 0.5);
-        onClash(px, py + 0.15, pz, 0.25);
+        onClash(px, py + 0.15, pz, 0.25, -fx, -fz, null);
         ev('inimigo-defende', e.i);
         // troca de golpes: defendeu e responde logo (aviso curto)
         if (!attacker && !bindE && rnd() < e.T.riposte) e.riposteAt = now + 0.22;
@@ -584,8 +584,8 @@ export function createCombat(THREE, ctx) {
       killEnemy(e, false, v);
       return;
     }
-    onClash(px, py, pz, heavy ? 0.6 : 0.45);
-    e.slash.hitReact(fx, fz, e.face, heavy ? 1.3 : 1);
+    onClash(px, py, pz, heavy ? 0.6 : 0.45, -fx, -fz, e.root);
+    e.slash.hitReact(fx, fz, e.face, heavy ? 1.3 : 1, kind);
     e.state = 'hit'; e.t = 0;
     ev('acerto', e.i, e.hp);
   }
@@ -651,7 +651,7 @@ export function createCombat(THREE, ctx) {
     K.alive--;
     burst(px, 1.3, pz, counter ? 44 : 32, counter ? 1.6 : 1.3, counter);
     // finalização: resposta ou ÚLTIMO inimigo = câmera lenta curta no game (força 1)
-    onClash(px, 1.3, pz, counter || K.alive <= 0 ? 1.0 : 0.7);
+    onClash(px, 1.3, pz, counter || K.alive <= 0 ? 1.0 : 0.7, -fx, -fz, e.root);
     onEnemyDown(e.i);
     ev(counter ? 'derrubou-contra' : 'derrubou', e.i, DEATH[variant]);
   }
@@ -839,12 +839,12 @@ export function createCombat(THREE, ctx) {
       if (last) endAttack(e, 0.2);
       return !last;
     }
-    HS.hitReact(fx, fz, hface, 1);
+    HS.hitReact(fx, fz, hface, 1, e.atk);
     faceGoal = null;
     endAttack(e, 0.7);
     burst(hx + fx * 0.2, 1.3, hz + fz * 0.2, 18, 1.0, false);
     if (cuts) { cutCol.setRGB(0.82, 0.82, 0.86); cuts.chip(hx + fx * 0.15, 1.3, hz + fz * 0.15, 7, -fx, -fz, 0.8, cutCol, 0.15); }
-    onClash(hx, 1.3, hz, 0.5);
+    onClash(hx, 1.3, hz, 0.5, -fx, -fz, null);
     hitDir.x = fx; hitDir.z = fz;
     onHeroHit(P.heroDmg, hitDir);
     ev('herói-levou', e.i, e.atk);

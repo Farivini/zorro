@@ -958,20 +958,39 @@ export function createSlash(THREE, opts = {}) {
     // o combo continua do passo seguinte
   };
   // Levou golpe: (fx,fz) = direção no mundo DE ONDE veio o golpe (do corpo para o atacante).
-  S.hitReact = function (fx, fz, face, power) {
+  // v10: kind = o golpe que acertou (índice em STRIKES, ou o ataque do inimigo: 'alto' | 'estocada' | 'duplo' | 'finta').
+  // Com kind, a reação é do tipo do golpe e entra sem mistura (pula direto na pose do impacto).
+  S.hitReact = function (fx, fz, face, power, kind) {
     toLocal(fx, fz, face);
     const k = power == null ? 1 : power;
     begin('hit', 0.2, 0.2, 0, 0);
     // lado do golpe: torce e inclina para longe dele; de trás inverte o arco
     const tw = -lx * 0.35 * k, back = lz >= -0.3 ? 1 : -1;
-    const h1 = key(0, 0.075, A_HIT1, 1);
+    const type = HIT_TYPE[kind] || null;
+    const h1 = key(0, type ? 0.03 : 0.075, A_HIT1, 1);
     h1[0] *= back * k; h1[6] *= back * k; h1[9] *= back * k;
     h1[7] += tw; h1[10] += tw; h1[2] += 0.2 * lx * k; h1[11] += 0.15 * lx * k;
+    if (type === 'fura') {
+      // estocada: dobra na cintura em volta da ponta, cabeça vem para frente
+      h1[0] += 0.22 * back * k; h1[6] += 0.42 * back * k; h1[9] += 0.3 * back * k; h1[29] += 0.3; h1[3] -= 0.05 * k;
+    } else if (type === 'alto') {
+      // corte alto: cabeça e peito jogados para trás
+      h1[6] -= 0.16 * back * k; h1[9] -= 0.22 * back * k; h1[29] -= 0.28 * k;
+    } else if (type === 'lado') {
+      // corte de lado: o tronco gira e tomba para longe do corte
+      h1[7] += 1.3 * tw; h1[10] += 1.3 * tw; h1[8] += 0.16 * lx * k; h1[11] += 0.2 * lx * k;
+    } else if (type === 'sobe') {
+      // corte subindo: o corpo sobe na ponta dos pés e a cabeça vai para trás
+      h1[3] += 0.05 * k; h1[9] -= 0.16 * back * k; h1[29] -= 0.22 * k;
+    }
     const h2 = key(1, 0.24, A_HIT2, 0);
     h2[7] += 0.5 * tw; h2[10] += 0.5 * tw;
     key(2, 0.5, A_STANCE, 0);
     move(2, -fx, -fz, 2.4 * k, 0.12);
   };
+  // tipo da reação por golpe do herói (STRIKES) e por ataque do inimigo
+  const HIT_TYPE = { 0: 'alto', 1: 'lado', 2: 'sobe', 3: 'alto', 4: 'fura', 5: 'lado', 6: 'alto', 7: 'fura', 8: 'alto',
+    alto: 'alto', estocada: 'fura', duplo: 'lado', finta: 'alto' };
   // Desequilíbrio depois de ser aparado (inimigo): (fx,fz) = de onde veio a força.
   S.stagger = function (fx, fz, face, dur) {
     toLocal(fx, fz, face);

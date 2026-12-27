@@ -378,7 +378,7 @@ export function createGame(opt) {
   }
 
   // ---------- faiscas e rastro (letras soltas) ----------
-  const MAXP = 160;
+  const MAXP = 220; // v10: smear do golpe usa mais letras
   const pPos = new Float32Array(MAXP * 3);
   const pCol = new Float32Array(MAXP * 3);
   const pSize = new Float32Array(MAXP);
@@ -430,6 +430,23 @@ export function createGame(opt) {
   cuts.prepare(dummy);
 
   // ---------- v5: guardas da vila (combate) ----------
+  // ---------- v10: hit-stop em níveis e tremor de quem apanhou ----------
+  // pausa no impacto cresce com a força: defesa 0.055 s, golpe 0.085, golpe forte 0.115, golpe que derruba 0.15
+  function hitStopFor(s) { return s < 0.35 ? 0.055 : s < 0.55 ? 0.085 : s < 0.8 ? 0.115 : 0.15; }
+  // só quem apanhou treme durante a pausa: ± uma letra na direção do golpe, alternando a cada quadro
+  const jit = { obj: null, dx: 0, dz: 0, t: 0, dur: 1, n: 0, base: null };
+  function startJitter(obj, dx, dz, dur) {
+    const n = Math.hypot(dx, dz) || 1;
+    jit.obj = obj; jit.dx = dx / n; jit.dz = dz / n; jit.t = dur + 0.03; jit.dur = dur + 0.03; jit.n = 0;
+  }
+  function applyJitter(dt) {
+    if (!jit.obj || jit.t <= 0) return;
+    jit.t -= dt; jit.n++;
+    const a = 0.045 * (jit.n & 1 ? 1 : -1) * Math.min(1, (jit.t / jit.dur) * 1.6);
+    jit.obj.position.x += jit.dx * a; jit.obj.position.z += jit.dz * a;
+    if (jit.t <= 0) jit.obj = null;
+  }
+
   // o herói começa na praça: só os pontos longe dele viram guardas (eles acordam quando ele chega perto)
   const START = world.spawn ? { x: world.spawn.x, z: world.spawn.z } : { x: 1.6, z: 3.2 };
   const enemySpawns = opt.enemies === false ? [] : (world.enemySpawns || []).filter((p) => Math.hypot(p.x - START.x, p.z - START.z) > 6.5);
@@ -447,11 +464,22 @@ export function createGame(opt) {
       if (opt.onHeroHit) opt.onHeroHit(fightStats);
     },
     onEnemyDown() { fightStats.down++; if (opt.onEnemyDown) opt.onEnemyDown(fightStats); },
-    onClash(x, y, z, s) {
-      state.hitStop = Math.max(state.hitStop, 0.04 + 0.1 * s);
+    // v10: dx,dz = para onde vai a força (sem eles: do herói para o choque); who = quem apanhou (treme no hit-stop)
+    onClash(x, y, z, s, dx, dz, who) {
+      const stop = hitStopFor(s);
+      state.hitStop = Math.max(state.hitStop, stop);
       state.flash = Math.max(state.flash, 0.6 + 0.8 * s);
       state.flashPos.set(x, y, z);
-      state.shake = Math.max(state.shake, 0.05 + 0.1 * s);
+      const sh = 0.05 + 0.1 * s;
+      if (sh >= state.shake) {
+        // empurrão da câmera na direção desta força (antes reaproveitava a do golpe anterior)
+        let ux = dx, uz = dz;
+        if (ux == null) { ux = x - state.x; uz = z - state.z; }
+        const n = Math.hypot(ux, uz);
+        state.pushX = n > 1e-4 ? ux / n : 0; state.pushZ = n > 1e-4 ? uz / n : 0;
+        state.shake = sh;
+      }
+      if (who && dx != null) startJitter(who, dx, dz, stop);
       if (s >= 0.9) state.slow = 0.35; // câmera lenta curta no contra-ataque que derruba
       if (s >= 0.6) fightStats.parries++;
       if (opt.onClash) opt.onClash(s);
@@ -592,6 +620,9 @@ export function createGame(opt) {
   const wind = new V3();
   let time = 0;
   const tipW = new V3(), lastTip = new V3();
+  // v10: punho da lâmina (para o smear) e vetores de trabalho
+  const hiltLocal = new V3(0, -0.15, 0), hiltW = new V3(), lastHilt = new V3(), smA = new V3(), smB = new V3(), smD = new V3();
+  let smearOk = false;
   let started = false;
 
   function update(dtRaw) {
@@ -741,6 +772,33 @@ export function createGame(opt) {
         });
       }
     }
+    // v10: smear em letras: preenche a faixa que a lâmina varreu entre o quadro passado e este
+    // (3 fileiras entre o punho e a ponta), com a letra na direção do arco na tela (/ - \ |)
+    hiltW.copy(hiltLocal);
+    sword.localToWorld(hiltW);
+    if (slashA.trail && smearOk) {
+      for (let r = 0; r < 3; r++) {
+        const f = 0.4 + r * 0.22;
+        smA.lerpVectors(lastHilt, lastTip, f); // onde estava
+        smB.lerpVectors(hiltW, tipW, f); //       onde está
+        smD.subVectors(smB, smA);
+        const sx = smD.x * screenRight.x + smD.z * screenRight.z;
+        const sy = smD.y * 0.69 + (smD.x * screenUp.x + smD.z * screenUp.z) * 0.72;
+        const m2 = sx * sx + sy * sy;
+        if (m2 < 0.0016 || m2 > 2.25) continue;
+        let a = Math.atan2(sy, sx); if (a < 0) a += Math.PI;
+        const g = a < 0.39 || a > 2.75 ? GL.dash : a < 1.18 ? GL.slash : a < 1.96 ? GL.bar : GL.back;
+        for (let k = 0; k < 3; k++) {
+          const q = (k + 0.5) / 3;
+          emit({
+            x: smA.x + smD.x * q, y: smA.y + smD.y * q, z: smA.z + smD.z * q,
+            vx: 0, vy: 0, vz: 0, max: 0.05 + 0.02 * r, size: 0.2 + 0.03 * r, r: 0.62, gr: 0.68, b: 0.8, glyph: g, grav: 0,
+          });
+        }
+      }
+    }
+    smearOk = true;
+    lastHilt.copy(hiltW);
     lastTip.copy(tipW);
 
     // boneco balanca
@@ -749,6 +807,7 @@ export function createGame(opt) {
     dummyState.vz += (-k * dummyState.az - c * dummyState.vz) * dt;
     dummyState.ax += dummyState.vx * dt;
     dummyState.az += dummyState.vz * dt;
+    dummy.position.set(DUMMY.x, 0, DUMMY.z);
     dummy.rotation.x = dummyState.ax;
     dummy.rotation.z = dummyState.az;
     dummyState.flash = Math.max(0, dummyState.flash - dt * 3);
@@ -849,6 +908,7 @@ export function createGame(opt) {
       }
     }
     state.shake *= Math.exp(-dt * 14);
+    applyJitter(dt);
     applyCamera();
     G.uHero.value.set(state.x, 0, state.z);
     // bordas de entrada valem um quadro só
@@ -904,7 +964,9 @@ export function createGame(opt) {
       // empurrão único da câmera na direção do golpe
       state.shake = strong ? 0.14 : 0.08;
       state.pushX = fx; state.pushZ = fz;
-      state.hitStop = strong ? 0.08 : 0.05;
+      // v10: pausa por nível (1º, 2º, golpe final) e o boneco treme na direção do corte
+      state.hitStop = combo === 2 ? 0.125 : combo === 1 ? 0.085 : 0.065;
+      startJitter(dummy, dx / d, dz / d, state.hitStop);
       const push = strong ? 3.4 : 2.2;
       dummyState.vx += fz * push;
       dummyState.vz += -fx * push;
@@ -943,6 +1005,7 @@ export function createGame(opt) {
     // assenta a capa
     for (let i = 0; i < 60; i++) stepCape(1 / 60, new V3());
     lastTip.copy(tipLocal);
+    smearOk = false;
     started = true;
   }
 
@@ -966,6 +1029,6 @@ export function createGame(opt) {
     get fight() { return { ...fightStats, alive: combat.alive, engaged: combat.engaged, counterOpen: combat.counterOpen }; },
     // v8: postura da defesa (0..1), guarda quebrada e choque de espadas (apertar golpe rápido)
     get duel() { return { posture: combat.heroPosture == null ? 1 : combat.heroPosture, broken: !!combat.heroBroken, bind: !!combat.bindActive, engaged: !!combat.engaged }; },
-    _debug: { cuts, hero, dummy, rig, loco, slash: slashA, trav, horse, combat, travPose, weather },
+    _debug: { parts, cuts, hero, dummy, rig, loco, slash: slashA, trav, horse, combat, travPose, weather },
   };
 }

@@ -767,10 +767,11 @@ export function createCombat(THREE, ctx) {
   }
 
   // v16: resposta de mão: o guarda é jogado (voa ~2 m na direção do golpe) e fica no chão
+  let flySeq = 0;
   function throwEnemy(e) {
     const dx = e.x - hx, dz = e.z - hz, d = Math.hypot(dx, dz) || 1;
     killEnemy(e, true, 2);
-    e.flyT = 0.45; e.flyX = (dx / d) * 5.2; e.flyZ = (dz / d) * 5.2;
+    e.flyT = 0.45; e.flyX = (dx / d) * 5.2; e.flyZ = (dz / d) * 5.2; e.flyId = ++flySeq;
     ev('jogou', e.i);
   }
   // v16: esbarrão (colega cego, guarda arremessado): cambaleia; forte = perde 1 de vida
@@ -1350,7 +1351,8 @@ export function createCombat(THREE, ctx) {
       e.x += e.flyX * k * dt; e.z += e.flyZ * k * dt;
       e.flyT -= dt;
       for (const o of enemies) {
-        if (o === e || !o.alive || o.dormant || o.state === 'stagger' || Math.hypot(o.x - e.x, o.z - e.z) > P.sepEnemy + 0.12) continue;
+        if (o === e || !o.alive || o.dormant || o.state === 'stagger' || o.thrownBy === e.flyId || Math.hypot(o.x - e.x, o.z - e.z) > P.sepEnemy + 0.12) continue;
+        o.thrownBy = e.flyId; // um arremesso acerta cada colega uma vez só (o cego não cambaleia, então não basta o estado)
         bump(o, e.x, e.z, true);
         ev('derrubou-outro', o.i);
       }

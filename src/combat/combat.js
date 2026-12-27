@@ -1202,6 +1202,32 @@ export function createCombat(THREE, ctx) {
   }
 
   // ---------- quadro ----------
+  // v10: LINHA DA APARADA (só pose). O herói apara na linha do golpe que vem (o da finta é o golpe de verdade
+  // que vem depois; no duplo, o 2º golpe); cada inimigo apara na linha do golpe atual do herói.
+  //   golpe (índice em slash.strikes) -> linha: diagonal/subida/resposta-diagonal 'dentro' (vem pela esquerda
+  //   de quem defende), revés/giro 'fora', estocadas 'baixo', cortes de cima 'cima'.
+  const LINE_OF = ['dentro', 'fora', 'dentro', 'dentro', 'baixo', 'fora', 'cima', 'baixo', 'cima'];
+  function parryLines() {
+    const a = attacker;
+    HS.parryLine = a ? LINE_OF[a.atk === 'duplo' && (a.seqI === 1 || a.pending) ? a.seq1 : a.seq0] || null : null;
+    const ln = HS.active && HS.strikeIndex >= 0 ? LINE_OF[HS.strikeIndex] || null : null;
+    for (const e of enemies) e.slash.parryLine = ln;
+  }
+  // v10: EN GARDE do herói na luta (só pose): a postura do slash por cima do andar. Some correndo; andando,
+  // as pernas ficam com a locomoção (stanceLegs 0); parado, a base do en garde (peso no pé de trás).
+  let gHx = 0, gHz = 0, gSp = 0, gInit = false;
+  const sstep = (x) => { const u = clamp(x, 0, 1); return u * u * (3 - 2 * u); };
+  function heroEnGarde(dt) {
+    if (!gInit) { gInit = true; gHx = hx; gHz = hz; }
+    const sp = Math.min(12, Math.hypot(hx - gHx, hz - gHz) / dt);
+    gHx = hx; gHz = hz;
+    gSp += (sp - gSp) * (1 - Math.exp(-10 * dt));
+    const on = engaged && heroOk && K.alive > 0;
+    HS.setStance(on ? 1 - sstep((gSp - 2.2) / 1.8) : 0, 0, 0);
+    HS.stanceLegs = 1 - sstep((gSp - 0.15) / 0.5);
+    HS.stanceTiming = false; // o en garde do herói não entra na conta de tempo do golpe (fica igual à v9)
+  }
+
   K.update = function (dt, input, hi) {
     if (!(dt > 0)) return;
     dt = Math.min(dt, 0.1);
@@ -1233,6 +1259,8 @@ export function createCombat(THREE, ctx) {
       }
     }
 
+    parryLines();
+    heroEnGarde(dt);
     heroInput(input);
     if (HS.hits !== heroHitsSeen) { heroHitsSeen = HS.hits; heroContact(HS.hitKind, HS.hitStep); }
     // resposta acabou (ou foi cancelada) sem acertar: solta o alvo para ele sair do cambaleio
@@ -1333,6 +1361,7 @@ export function createCombat(THREE, ctx) {
 
   K.reset = function () {
     if (bindE) releaseBind();
+    gInit = false;
     for (const e of enemies) {
       e.alive = true; e.hp = P.hp; e.x = e.spawn.x; e.z = e.spawn.z; e.state = 'idle'; e.t = 0;
       e.vx = 0; e.vz = 0; e.hot = false; e.pending = false; e.flashT = 0; e.blockRow = 0; e.dIdx = 0; e.riposteAt = -1;

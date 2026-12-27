@@ -36,6 +36,20 @@ export function createSlash(THREE, opts = {}) {
     antVelMax: 9.5, //        velocidade angular máxima na antecipação (rad/s); acima disso a antecipação estica
     timeScale: 1, //         >1 deixa tudo mais lento (debug), <1 mais rápido
     delay: { torso: 0, shoulder: 0.015, elbow: 0.032, wrist: 0.05, armL: 0.025, legs: 0 },
+    // v10: PESO DA LÂMINA no golpe. Mola amortecida no pulso (x e z) movida pela aceleração angular do braço:
+    // a mão vai na frente e a lâmina atrasa; perto do contato a mola endurece (o pulso "estala" e alcança);
+    // no follow-through a lâmina passa um pouco e assenta. Só a pose: o contato continua vindo das fases.
+    lag: {
+      gain: 1.0, //   quanto da aceleração do braço vira atraso do pulso (no corte)
+      gainFol: 0.55, // idem no follow-through (a passada fica pequena)
+      kArm: 0.7, //   peso do ombro/cotovelo (eixos quase paralelos ao do pulso) na aceleração
+      w0: 16, //      rad/s no começo do corte (mole: mais atraso)
+      wSnap: 60, //   rad/s no contato (duro: alcança)
+      zCut: 0.7, //   amortecimento no corte
+      wFol: 30, zFol: 0.5, // follow-through: passa um pouco e assenta
+      wRec: 18, zRec: 0.8, //  pausa e recuperação
+      limX: 0.32, limZ: 0.22, // rad (limite suave)
+    },
   };
   opts.params && Object.assign(P, opts.params);
 
@@ -70,8 +84,22 @@ export function createSlash(THREE, opts = {}) {
   opts.base && Object.assign(BASE, opts.base);
 
   // Poses (ângulos do braço direito achados por IK offline: pulso e ponta da espada em alvos no espaço do root).
-  // GUARD: peito aberto como no andar v4 (chest −0.06), pelvis um pouco atrás (peso no pé de trás).
-  const GUARD = mk({
+  // v10: GUARD = EN GARDE de esgrima (é onde o golpe volta na recuperação e a postura de luta).
+  //   Tronco de lado (ombro direito à frente), bacia para trás e joelhos dobrados (peso no pé de trás).
+  //   Mão da espada na altura do peito baixo (pulso em (−0.17, 1.22, 0.43)), cotovelo perto do corpo,
+  //   ponta subindo para o peito/garganta de quem está na frente (ponta em (−0.02, 1.48, 1.47)).
+  //   Braço livre levantado atrás para equilíbrio (cotovelo na altura do ombro, ao lado e atrás; mão subindo até
+  //   a altura da cabeça): só na postura de luta (A_STANCE, mais abaixo). O ombro livre dele fica longe (~3 rad)
+  //   da mão atrás das costas do andar, então a postura mistura esse ombro em 2 etapas (ver stanceLayer); nos
+  //   golpes e ações o braço livre continua o de antes (perto de tudo, sem virada de quaternion na mistura).
+  const EG = {
+    p: [0, 0.12, 0], dy: -0.06, dz: -0.04, st: 0.5, s: [0.02, 0.1, 0], c: [0, 0.1, 0],
+    shR: [-0.17, 0.22, -0.31], elR: [-1.51, -0.2], wrR: [-0.12, -0.39],
+    shL: [-0.61, 0.13, 1.78], elL: -1.32,
+  };
+  const GUARD = mk({ ...EG, shL: [0.05, 0, 0.14], elL: -0.35 });
+  // guarda da v9 (só para a conta de tempo do esticamento da antecipação: ver "sombra de tempo" abaixo)
+  const GUARD_OLD = mk({
     p: [0, 0, 0], dz: -0.02, s: [0.04, 0, 0], c: [-0.06, 0, 0],
     shR: [-0.27, 0.07, -0.07], elR: [-0.61, 0], wrR: [-0.53, 0.13],
     shL: [0.05, 0, 0.14], elL: -0.35,
@@ -298,6 +326,24 @@ export function createSlash(THREE, opts = {}) {
   const NJ = JOINTS.length;
   const qCap = JOINTS.map(() => new THREE.Quaternion());
   const qOut = JOINTS.map(() => new THREE.Quaternion()); // pose do golpe (antes da mistura) do último quadro
+  // v10: SOMBRA DE TEMPO. O golpe estica a antecipação conforme a distância da pose de partida até a preparação
+  // (peito, ombro/cotovelo/pulso da espada, ombro livre). As poses novas (en garde, aparadas por linha, peso da
+  // lâmina) mudariam essa distância e, com ela, o quadro do contato. Para o tempo do jogo ficar igual ao da v9, essas
+  // 5 juntas são calculadas também com as poses da v9 (sem a mola do pulso), só para essa conta. Não vai para a tela.
+  const TJ = [2, 4, 5, 6, 7], NT = TJ.length;
+  const mkQ = () => Array.from({ length: NT }, () => new THREE.Quaternion());
+  const qT = mkQ(), qTCap = mkQ(), qTOut = mkQ(), qTCapA = mkQ(), qTA = mkQ(), qTShown = mkQ(), qTSt = mkQ();
+  const chT = new Float64Array(30);
+  // canais -> quaternion de uma das 5 juntas (mesma tradução do golpe e das ações)
+  function tq(c, t, out) {
+    const j = TJ[t];
+    if (j === 2) eul.set(c[9], c[10], c[11]);
+    else if (j === 4) eul.set(c[12], c[13], c[14]);
+    else if (j === 5) eul.set(Math.min(0, c[15]), c[16], 0);
+    else if (j === 6) eul.set(c[17], 0, c[18]);
+    else eul.set(c[19], c[20], c[21]);
+    return out.setFromEuler(eul);
+  }
   const qTmp = new THREE.Quaternion();
   const eul = new THREE.Euler(0, 0, 0, 'XYZ');
   const pelCap = new THREE.Vector3(), pelOut = new THREE.Vector3(), pelPos = new THREE.Vector3(), vTmp = new THREE.Vector3();
@@ -332,6 +378,8 @@ export function createSlash(THREE, opts = {}) {
   let idx = 0, t = 0, tau = 0, tAe = 0.1, queued = 0, hitDone = false, needCap = false;
   let lastIdx = -1, sinceEnd = 1e9, wRec = 1, haveOut = false, wVel = 0;
   let step = 0, lastStep = -1, prevPicked = -1, dashMode = false;
+  // v10: peso da lâmina (desvio do pulso em relação à linha do tempo, rad) e velocidades
+  let lagX = 0, lagVX = 0, lagZ = 0, lagVZ = 0, lagTau = 0;
 
   const S = {
     weight: 0, moveScale: 1, lunge: 0, trail: false, active: false,
@@ -376,6 +424,7 @@ export function createSlash(THREE, opts = {}) {
       S.weight = 1; wVel = 0;
     }
     idx = i; t = 0; tau = 0; tAe = STRIKES[i].T[1]; hitDone = false; needCap = true;
+    lagX = lagVX = lagZ = lagVZ = 0; lagTau = 0;
     step = stp == null ? (i < 3 ? i : 3) : stp;
     dashMode = false; dashOn = false;
     // o golpe final (ou o último passo) zera o buffer (não recomeça o combo sem novo aperto)
@@ -437,6 +486,7 @@ export function createSlash(THREE, opts = {}) {
       t = tau = carry;
       st = STRIKES[idx];
     }
+    bladeLag(st);
     const T = st.T;
     if (tau < T[4]) {
       // sobe por mola criticamente amortecida (subpassos ≤ 1/120 s: igual a 30, 60 ou 120 fps)
@@ -465,6 +515,46 @@ export function createSlash(THREE, opts = {}) {
     S.tau = tau;
   }
 
+  // v10: peso da lâmina. Integra a mola do pulso de lagTau até tau em subpassos de ≤ 1/240 s; a aceleração
+  // vem da própria linha do tempo (sample é função do tempo), então 30, 60 e 120 fps dão o mesmo resultado.
+  // o'' = −w²·o − 2ζw·o' − gain·a (a = aceleração angular do pulso + kArm·ombro/cotovelo): o atraso é contra
+  // a aceleração (a lâmina "fica para trás" quando o braço arranca e "passa" quando ele freia).
+  const LH = 0.004;
+  function accAt(st, i, ta) {
+    const ti = ta - D[i];
+    return (sample(st, i, ti + LH) - 2 * sample(st, i, ti) + sample(st, i, ti - LH)) / (LH * LH);
+  }
+  function bladeLag(st) {
+    if (tau <= lagTau) { lagTau = tau; return; } //   recomeço / antecipação esticada: nada a integrar
+    const L = P.lag, T = st.T;
+    const span = tau - lagTau, n = Math.max(1, Math.ceil(span / (1 / 240) - 1e-9)), h = span / n;
+    for (let k = 1; k <= n; k++) {
+      const ta = lagTau + h * k;
+      // corte: a mola endurece até o CONTATO (tHit; no corte alto o contato vem 50 ms depois do fim do corte)
+      let w, z, g = L.gainFol;
+      const tH = Math.max(T[2], st.tHit);
+      if (ta < T[1]) { w = L.wRec; z = L.zRec; }
+      else if (ta < tH) { const u = (ta - T[1]) / (tH - T[1]); w = L.w0 + (L.wSnap - L.w0) * u * u; z = L.zCut; g = L.gain; }
+      else if (ta < T[3]) { w = L.wFol; z = L.zFol; }
+      else { w = L.wRec; z = L.zRec; }
+      if (st.thrust) g *= 0.4; // estocada: a ponta fica na linha (quase sem chicote)
+      const aX = accAt(st, 17, ta) + L.kArm * (accAt(st, 12, ta) + accAt(st, 15, ta));
+      const aZ = accAt(st, 18, ta) + L.kArm * accAt(st, 14, ta);
+      lagVX += (-w * w * lagX - 2 * z * w * lagVX - g * aX) * h; lagX += lagVX * h;
+      lagVZ += (-w * w * lagZ - 2 * z * w * lagVZ - g * aZ) * h; lagZ += lagVZ * h;
+    }
+    lagTau = tau;
+  }
+  // canal da linha do tempo com a guarda da v9 no fim (sombra de tempo)
+  function sampleL(st, i, ta) {
+    const T = st.T;
+    if (ta < T[4]) return sample(st, i, ta);
+    if (ta < T[5]) return st.fol[i] + (GUARD_OLD[i] - st.fol[i]) * smoother((ta - T[4]) / (T[5] - T[4]));
+    return GUARD_OLD[i];
+  }
+  // limite suave (sem quina): ~linear perto de 0, encosta em ±lim
+  const soft = (x, lim) => lim * Math.tanh(x / lim);
+
   // escreve a pose. Roda DEPOIS de L.pose (que já escreveu a pose de andar).
   function strikePose(rig) {
     if (!S.active && S.weight <= 0) { haveOut = false; return; }
@@ -481,13 +571,15 @@ export function createSlash(THREE, opts = {}) {
         for (let j = 0; j < NJ; j++) qCap[j].copy(haveOut ? qOut[j] : rig[JOINTS[j][0]].quaternion);
         pelCap.copy(haveOut ? pelOut : rig.pelvis.position);
       }
+      // v10: a conta do esticamento usa a sombra de tempo (poses da v9, sem a mola do pulso)
+      for (let k = 0; k < NT; k++) qTCap[k].copy(capShown && haveShown ? qTShown[k] : haveOut ? qTOut[k] : qT[k]);
       capShown = false;
       needCap = false;
       // estica a antecipação se a partida estiver longe da preparação (ex.: golpe 3 -> golpe 1)
       const W = st.wind;
       const tg = [[2, W[9], W[10], W[11]], [4, W[12], W[13], W[14]], [5, Math.min(0, W[15]), W[16], 0], [6, W[17], 0, W[18]], [7, W[19], W[20], W[21]]];
       let maxAng = 0;
-      for (const [j, x, y, z] of tg) maxAng = Math.max(maxAng, qCap[j].angleTo(qTmp.setFromEuler(eul.set(x, y, z))));
+      for (const [j, x, y, z] of tg) maxAng = Math.max(maxAng, qTCap[TJ.indexOf(j)].angleTo(qTmp.setFromEuler(eul.set(x, y, z))));
       // golpe com deslocamento próprio (resposta, afundo) não estica: o dash é medido no tempo das chaves
       tAe = st.noStretch || dashMode ? st.T[1] : Math.max(st.T[1], (1.5 * maxAng) / P.antVelMax);
       tau = tauOf(t);
@@ -507,7 +599,8 @@ export function createSlash(THREE, opts = {}) {
     E[3][2] = -0.5 * (ch[2] + ch[8] + ch[11]);
     E[4][0] = ch[12]; E[4][1] = ch[13]; E[4][2] = ch[14];
     E[5][0] = Math.min(0, ch[15]); E[5][1] = ch[16]; E[5][2] = 0;
-    E[6][0] = ch[17]; E[6][1] = 0; E[6][2] = ch[18];
+    // v10: pulso com o peso da lâmina (atraso/passada da mola)
+    E[6][0] = ch[17] + soft(lagX, P.lag.limX); E[6][1] = 0; E[6][2] = ch[18] + soft(lagZ, P.lag.limZ);
     E[7][0] = ch[19]; E[7][1] = ch[20]; E[7][2] = ch[21];
     E[8][0] = Math.min(0, ch[22]); E[8][1] = 0; E[8][2] = 0;
 
@@ -541,6 +634,14 @@ export function createSlash(THREE, opts = {}) {
       qOut[j].setFromEuler(eul.set(E[j][0], E[j][1], E[j][2]));
       if (e < 1) qOut[j].copy(qTmp.copy(qCap[j]).slerp(qOut[j], e));
       jo.quaternion.slerp(qOut[j], cls === 'up' ? wUp : wLow);
+    }
+    // sombra de tempo: mesmas 5 juntas com a guarda da v9 na recuperação e sem a mola do pulso
+    for (let i = 9; i < 22; i++) chT[i] = sampleL(st, i, tau - D[i]);
+    for (let k = 0; k < NT; k++) {
+      tq(chT, k, qTOut[k]);
+      const e = easeAnt(clamp01((tau - P.delay[JOINTS[TJ[k]][2]]) / st.T[1]));
+      if (e < 1) qTOut[k].copy(qTmp.copy(qTCap[k]).slerp(qTOut[k], e));
+      qT[k].slerp(qTOut[k], wUp);
     }
     pelOut.copy(pelPos);
     rig.pelvis.position.lerp(pelOut, wLow);
@@ -609,12 +710,58 @@ export function createSlash(THREE, opts = {}) {
     shR: [-0.05, 0.4, -0.74], elR: [-2.1, 0], wrR: [-0.02, 0.1],
     shL: [-0.15, 0, 0.5], elL: -0.6, hd: 0.05,
   });
-  // postura de luta (inimigo andando de lado): ponta da espada para o oponente
-  const A_STANCE = mkA({
+  // postura de luta (andando de lado / herói parado na luta). v10: é o EN GARDE (mesma pose do GUARD do golpe):
+  // ponta para o peito/garganta do oponente, mão no peito baixo, braço livre levantado atrás.
+  const A_STANCE = mkA({ ...EG, st: 0.55 });
+  // fim das ações (esquiva, reação, cambaleio): en garde com o braço livre de antes (a postura levanta ele depois)
+  const A_READY = mkA({ ...EG, st: 0.55, shL: [0.15, 0, 0.3], elL: -0.55 });
+  // postura da v9 (sombra de tempo)
+  const A_STANCE_OLD = mkA({
     p: [0.03, 0.12, 0], dy: -0.05, st: 0.55, s: [0.06, 0.1, 0], c: [0.02, 0.1, 0],
     shR: [-0.01, 0, 0.01], elR: [-1.34, 0.03], wrR: [-0.61, 0],
     shL: [0.15, 0, 0.3], elL: -0.55,
   });
+
+  // v10: APARADAS POR LINHA. Quem chama põe S.parryLine (linha do golpe que vem) antes de S.parry()/S.deflect():
+  //   'dentro' quarta alta: o golpe vem alto pela esquerda do herói (diagonal). Mão cruza para a esquerda, ponta para cima.
+  //   'fora'   sexta/terça alta: vem alto pela direita (revés). Mão à direita na altura do ombro, ponta para cima.
+  //   'cima'   quinta: vem de cima (corte alto). Lâmina deitada acima do chapéu, mão à direita.
+  //   'baixo'  segunda: estocada. Ponta para baixo e para fora; a batida varre a lâmina dele para o lado.
+  // Cada linha: G guarda (segura), B1/B2 batida da aparada no tempo, K bloqueio (cede para trás). Braço direito
+  // por IK offline (pulso e ponta em alvos no espaço do root, tronco de cada linha); braço livre o das guardas de antes.
+  // Sem linha (ninguém atacando) fica a guarda alta genérica (A_GUARD).
+  const FREE = { shL: [-0.1, 0, 0.32], elL: -0.55 }, FREE_B = { shL: [0.25, 0, 0.6], elL: -0.35 };
+  const T_IN = { p: [0.02, 0.04, 0], dy: -0.07, dz: -0.03, st: 0.6, s: [0.03, 0.04, 0], c: [0, 0.04, 0] };
+  const T_OUT = { p: [0, 0.12, 0], dy: -0.06, dz: -0.04, st: 0.6, s: [0.02, 0.1, 0], c: [0, 0.1, 0] };
+  const T_UP = { p: [-0.03, 0.1, 0], dy: -0.09, dz: -0.05, st: 0.65, s: [-0.03, 0.1, 0], c: [-0.03, 0.1, 0] };
+  const T_LO = { p: [0.04, 0.14, 0], dy: -0.09, dz: -0.04, st: 0.7, s: [0.05, 0.1, 0], c: [0.03, 0.12, 0] };
+  const yieldT = (T, dy) => ({ ...T, dy, dz: -0.08, st: 0.75, hd: 0.04 });
+  const LINES = {
+    dentro: {
+      G: mkA({ ...T_IN, ...FREE, shR: [-0.83, 0.58, 0.13], elR: [-1.53, -0.03], wrR: [-0.61, -0.33], hd: -0.03 }),
+      B1: mkA({ ...T_IN, ...FREE_B, shR: [-1.19, 0.37, 0.49], elR: [-0.96, 0.02], wrR: [-0.6, -0.01], ff: -0.04, hd: -0.08 }),
+      B2: mkA({ ...T_IN, ...FREE_B, shR: [-1.05, 0.56, 0.39], elR: [-1.17, 0.02], wrR: [-0.61, 0], ff: -0.05, hd: -0.06 }),
+      K: mkA({ ...yieldT(T_IN, -0.1), ...FREE, shR: [-0.67, 0.72, 0.14], elR: [-1.68, 0], wrR: [-0.71, -0.27] }),
+    },
+    fora: {
+      G: mkA({ ...T_OUT, ...FREE, shR: [-0.4, -0.21, -0.56], elR: [-1.9, -0.07], wrR: [-0.5, -0.51], hd: -0.03 }),
+      B1: mkA({ ...T_OUT, ...FREE_B, shR: [-0.6, -0.25, -0.79], elR: [-1.57, -0.12], wrR: [-0.35, -0.67], ff: -0.04, hd: -0.08 }),
+      B2: mkA({ ...T_OUT, ...FREE_B, shR: [-0.47, -0.39, -0.62], elR: [-1.71, -0.07], wrR: [-0.48, -0.74], ff: -0.05, hd: -0.06 }),
+      K: mkA({ ...yieldT(T_OUT, -0.1), ...FREE, shR: [-0.15, -0.35, -0.43], elR: [-2.14, -0.04], wrR: [-0.64, -0.5] }),
+    },
+    cima: {
+      G: mkA({ ...T_UP, ...FREE, shR: [-0.99, 0.77, -1.54], elR: [-0.88, 0.2], wrR: [-1.16, 0.09], hd: -0.06 }),
+      B1: mkA({ ...T_UP, ...FREE_B, shR: [-1.09, 1.13, -1.46], elR: [-0.28, 0.23], wrR: [-1.3, 0.1], ff: -0.04, hd: -0.1 }),
+      B2: mkA({ ...T_UP, ...FREE_B, shR: [-1.07, 0.92, -1.55], elR: [-0.59, 0.19], wrR: [-1.23, 0.04], ff: -0.05, hd: -0.08 }),
+      K: mkA({ ...yieldT(T_UP, -0.14), ...FREE, shR: [-0.94, 0.59, -1.53], elR: [-1.24, 0.17], wrR: [-1.0, 0.12] }),
+    },
+    baixo: {
+      G: mkA({ ...T_LO, ...FREE, shR: [-0.13, -0.19, -0.37], elR: [-1.67, -0.35], wrR: [0.87, -0.46], hd: 0.02 }),
+      B1: mkA({ ...T_LO, ...FREE_B, shR: [-0.28, -0.25, -0.54], elR: [-1.26, -0.35], wrR: [0.75, -0.51], ff: -0.04, hd: 0.0 }),
+      B2: mkA({ ...T_LO, ...FREE_B, shR: [-0.19, -0.4, -0.44], elR: [-1.39, -0.35], wrR: [0.74, -0.62], ff: -0.05, hd: 0.0 }),
+      K: mkA({ ...yieldT(T_LO, -0.12), ...FREE, shR: [0.17, -0.22, -0.29], elR: [-1.86, -0.35], wrR: [0.72, -0.5] }),
+    },
+  };
   // desequilíbrio (foi aparado): braço da espada jogado para trás e para cima, tronco arqueado
   const A_STAG1 = mkA({
     p: [-0.12, -0.1, 0], dy: -0.02, st: 0.4, s: [-0.15, -0.2, 0], c: [-0.15, -0.3, 0],
@@ -687,6 +834,7 @@ export function createSlash(THREE, opts = {}) {
   const KEYMAX = 5;
   const keyT = new Float64Array(KEYMAX), keyE = new Int8Array(KEYMAX); // curva: 0 io, 1 out, 2 in
   const keyP = Array.from({ length: KEYMAX }, () => new Float64Array(NA));
+  const keyLeg = new Array(KEYMAX).fill(null); // v10: pose da v9 dessa chave (sombra de tempo); null = a mesma
   let nKeys = 0, actK = null, aT = 0, aOut = 0, aW = 0, aMs = 1, aOutT = 0.2, aHold = 0, aMinT = 0;
   // aHold: 0 não segura; 1 guarda (segura enquanto guardHeld); 2 para sempre (queda); 3 windup (até trigger)
   // 4 lâminas presas (segura enquanto bindHeld)
@@ -704,9 +852,13 @@ export function createSlash(THREE, opts = {}) {
   const easeOut2 = (u) => 1 - (1 - u) * (1 - u);
   const ease = (k, u) => (k === 1 ? easeOut2(u) : k === 2 ? u * u : smoother(u));
 
-  function key(i, tEnd, pose, curve) {
+  function key(i, tEnd, pose, curve, leg) {
+    // v10: A_STANCE como chave (fim de esquiva/reação/cambaleio) vira A_READY (braço livre de antes, sem virada
+    // de quaternion por cima da mão atrás das costas); a sombra de tempo usa a postura da v9
+    if (pose === A_STANCE) { pose = A_READY; leg = A_STANCE_OLD; }
     keyT[i] = tEnd; keyE[i] = curve || 0;
     keyP[i].set(pose);
+    keyLeg[i] = leg && leg !== pose ? leg : null;
     nKeys = Math.max(nKeys, i + 1);
     return keyP[i];
   }
@@ -733,25 +885,33 @@ export function createSlash(THREE, opts = {}) {
 
   // ---- API ----
   // Defender: levanta a guarda. Fica enquanto S.guardHeld (mínimo 0.5 s: um toque cedo ainda bloqueia).
+  // v10: a pose vem da linha (S.parryLine); sem linha conhecida fica a última usada, senão a guarda alta genérica.
+  let guardLine = null, lineFromT = 1;
+  const lineFrom = new Float64Array(NA);
+  const lineSet = () => LINES[S.parryLine] || LINES[guardLine] || null;
+  function pickLine() { if (LINES[S.parryLine]) guardLine = S.parryLine; return lineSet(); }
   S.parry = function () {
     if (actK === 'guard' || actK === 'block' || actK === 'deflect') { aMinT = Math.max(aMinT, aT + 0.3); return; }
     begin('guard', 0.35, 0.18, 1, 0.5);
-    key(0, 0.1, A_GUARD, 1);
+    const L = pickLine();
+    key(0, 0.1, L ? L.G : A_GUARD, 1, A_GUARD);
+    lineFromT = 1;
   };
   // Choque de lâminas na guarda. strong = aparada no tempo (desvio curto e firme); senão bloqueio
   // (a guarda cede e o corpo escorrega um pouco). (fx,fz) opcional = direção no mundo DE ONDE veio o golpe.
   S.deflect = function (strong, fx, fz) {
     const has = fx != null && (fx !== 0 || fz !== 0);
+    const L = pickLine(); // v10: batida/bloqueio na linha do golpe (mesmos tempos de antes)
     if (strong) {
       begin('deflect', 0.2, 0.2, 1, 0.42);
-      key(0, 0.065, A_DEFLECT, 1);
-      key(1, 0.17, A_DEFLECT2, 0);
-      key(2, 0.42, A_GUARD, 0);
+      key(0, 0.065, L ? L.B1 : A_DEFLECT, 1, A_DEFLECT);
+      key(1, 0.17, L ? L.B2 : A_DEFLECT2, 0, A_DEFLECT2);
+      key(2, 0.42, L ? L.G : A_GUARD, 0, A_GUARD);
       if (has) move(2, -fx, -fz, 0.9, 0.08);
     } else {
       begin('block', 0.25, 0.18, 1, 0.28);
-      key(0, 0.06, A_BLOCK, 1);
-      key(1, 0.28, A_GUARD, 0);
+      key(0, 0.06, L ? L.K : A_BLOCK, 1, A_BLOCK);
+      key(1, 0.28, L ? L.G : A_GUARD, 0, A_GUARD);
       if (has) move(2, -fx, -fz, 2.2, 0.1);
     }
   };
@@ -890,7 +1050,7 @@ export function createSlash(THREE, opts = {}) {
   };
   // Para qualquer ação/golpe já (volta à locomoção sem mistura). Para reset.
   S.clear = function () {
-    cancelStrike(); actK = null; aW = 0; mvK = 0; S.action = null; haveShown = false; stW = 0; stWt = 0;
+    cancelStrike(); actK = null; aW = 0; mvK = 0; S.action = null; haveShown = false; stW = 0; stWt = 0; guardLine = null; lineFromT = 1;
     S.bindHeld = false; S.bindPush = 0; S.spinAngle = 0; S.spinning = false; S.dashing = false; S.strikeIndex = -1;
     S.moveVel.x = 0; S.moveVel.z = 0;
   };
@@ -902,6 +1062,11 @@ export function createSlash(THREE, opts = {}) {
   const STRIDE = 0.56;
   S.setStance = function (w, vx, vz) { stWt = w; svxT = vx || 0; svzT = vz || 0; };
   S.stanceWeight = 0;
+  // v10: fração da postura aplicada em bacia/pernas (1 = inimigos). O herói usa a postura só como en garde
+  // por cima do andar: andando, as pernas são da locomoção; parado, a base do en garde (peso no pé de trás).
+  S.stanceLegs = 1;
+  S.stanceTiming = true; // v10: false = esta postura não existia na v9 (en garde do herói): fora da sombra de tempo
+  S.parryLine = null; // v10: linha do golpe que vem ('dentro' | 'fora' | 'cima' | 'baixo') ou null
 
   S.update = function (dt) {
     if (!(dt > 0)) dt = 0;
@@ -927,6 +1092,18 @@ export function createSlash(THREE, opts = {}) {
     if (actK !== null) {
       aT += dt;
       S.actionT = aT;
+      // v10: guarda segurada e a linha do golpe mudou (ex.: o ataque começou depois de levantar a guarda, ou o
+      // 2º golpe do duplo vem pelo outro lado): a chave da guarda passa para a pose da nova linha em ~0.14 s.
+      // Só muda a pose; tempos, nome e duração da ação continuam os mesmos.
+      if (actK === 'guard') {
+        const nl = LINES[S.parryLine] ? S.parryLine : null;
+        if (nl && nl !== guardLine) { lineFrom.set(keyP[0]); guardLine = nl; lineFromT = 0; }
+        if (lineFromT < 1) {
+          lineFromT = Math.min(1, lineFromT + dt / 0.14);
+          const G = LINES[guardLine].G, u = smoother(lineFromT), kp = keyP[0];
+          for (let i = 0; i < NA; i++) kp[i] = lineFrom[i] + (G[i] - lineFrom[i]) * u;
+        }
+      }
       if (actK === 'bind') {
         // tremor das lâminas presas e inclinação de quem empurra (escreve na chave, sem alocar)
         const kp = keyP[0], bp = S.bindPush;
@@ -1019,13 +1196,36 @@ export function createSlash(THREE, opts = {}) {
     chA[3] += -0.012 * sAmp * Math.abs(Math.sin(Math.PI * 2 * sPh));
     chA[2] += -0.05 * dx * sAmp; chA[0] += 0.05 * dz * sAmp;
     poseQuats(chA, rig, qA, pelA);
-    for (let j = 0; j < NJ; j++) rig[JOINTS[j][0]].quaternion.slerp(qA[j], stW);
-    rig.pelvis.position.lerp(pelA, stW);
+    if (S.stanceTiming) {
+      // sombra de tempo: a postura da v9 (com a mesma respiração)
+      for (let i = 9; i < 22; i++) chT[i] = A_STANCE_OLD[i];
+      chT[9] += 0.018 * Math.sin(sClock * 2.3);
+      for (let k = 0; k < NT; k++) qT[k].slerp(tq(chT, k, qTSt[k]), stW);
+    }
+    const wLo = stW * S.stanceLegs;
+    for (let j = 0; j < NJ; j++) {
+      if (j === J_SHL) {
+        // ombro livre em 2 etapas: andar -> braço solto (pendurado) -> levantado. Cada etapa gira < 2 rad, então a
+        // mistura nunca passa pelo meio caminho de 180° (onde o slerp troca de lado e o braço pula).
+        const q = rig.shoulderL.quaternion;
+        q.slerp(qHang, Math.min(1, 2 * stW));
+        if (stW > 0.5) q.slerp(qA[j], 2 * stW - 1);
+        continue;
+      }
+      rig[JOINTS[j][0]].quaternion.slerp(qA[j], JOINTS[j][1] === 'up' ? stW : wLo);
+    }
+    rig.pelvis.position.lerp(pelA, wLo);
+    // mão livre solta (sai da mão atrás das costas do andar)
+    if (rig.wristL) rig.wristL.quaternion.slerp(qFreeHand, stW);
   }
+  const qFreeHand = new THREE.Quaternion().setFromEuler(new THREE.Euler(-0.35, 0, 0.15, 'XYZ'));
+  const qHang = new THREE.Quaternion().setFromEuler(new THREE.Euler(0.05, 0, 0.12, 'XYZ'));
+  const J_SHL = JOINTS.findIndex((j) => j[0] === 'shoulderL');
 
   function actionLayer(rig) {
     if (actK === null && aW <= 0) return;
     if (capAct) {
+      for (let k = 0; k < NT; k++) qTCapA[k].copy(haveShown ? qTShown[k] : qT[k]);
       for (let j = 0; j < NJ; j++) qCapA[j].copy(haveShown ? qShown[j] : rig[JOINTS[j][0]].quaternion);
       pelCapA.copy(haveShown ? pelShown : rig.pelvis.position);
       capAct = false;
@@ -1046,16 +1246,28 @@ export function createSlash(THREE, opts = {}) {
     }
     for (let j = 0; j < NJ; j++) rig[JOINTS[j][0]].quaternion.slerp(qA[j], aW);
     rig.pelvis.position.lerp(pelA, aW);
+    // sombra de tempo: as mesmas chaves com as poses da v9
+    if (k === 0) {
+      const a0 = keyLeg[0] || keyP[0];
+      for (let t = 0; t < NT; t++) { tq(a0, t, qTA[t]); qTA[t].copy(qTmp.copy(qTCapA[t]).slerp(qTA[t], u)); }
+    } else {
+      const a = keyLeg[k - 1] || keyP[k - 1], b = keyLeg[k] || keyP[k];
+      for (let i = 9; i < 22; i++) chT[i] = a[i] + (b[i] - a[i]) * u;
+      for (let t = 0; t < NT; t++) tq(chT, t, qTA[t]);
+    }
+    for (let t = 0; t < NT; t++) qT[t].slerp(qTA[t], aW);
   }
 
   // escreve a pose. Roda DEPOIS de L.pose (que já escreveu a pose de andar).
   S.pose = function (rig /* , dt */) {
+    for (let t = 0; t < NT; t++) qT[t].copy(rig[JOINTS[TJ[t]][0]].quaternion);
     stanceLayer(rig);
     strikePose(rig);
     actionLayer(rig);
     // grava o que ficou na tela (ponto de partida exato da próxima ação/golpe)
     for (let j = 0; j < NJ; j++) qShown[j].copy(rig[JOINTS[j][0]].quaternion);
     pelShown.copy(rig.pelvis.position);
+    for (let t = 0; t < NT; t++) qTShown[t].copy(qT[t]);
     haveShown = true;
   };
   return S;

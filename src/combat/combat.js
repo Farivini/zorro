@@ -230,6 +230,24 @@ export function createCombat(THREE, ctx) {
     loco.params.hatZeta = 0.7;
     const slash = ctx.createSlash(THREE, {});
     scene.add(rig.root);
+    // v15: guarda de escudo: um broquel redondo na frente do peito, do lado esquerdo. Golpe de frente quica nele;
+    // o chute arranca o escudo (vira pedaço que cai) e aí ele apanha como os outros
+    if (spawns[i].shield && !isM) {
+      const sg = new THREE.Group();
+      sg.position.set(0.24, -0.06, 0.26);
+      sg.rotation.set(Math.PI / 2, 0, -0.25);
+      rig.chest.add(sg);
+      const shM = mk('shield', { cell: 0.06, baseCol: [0.55, 0.5, 0.42], emi: [0.3, 0.27, 0.22], fill: 0.2, noise: 0.35 });
+      const rimM = mk('shieldRim', { cell: 0.045, baseCol: [0.78, 0.8, 0.86], emi: [0.5, 0.52, 0.58], fill: 0.3 });
+      const disc = new THREE.Mesh(new THREE.CylinderGeometry(0.3, 0.3, 0.045, 18), shM);
+      const rim = new THREE.Mesh(new THREE.TorusGeometry(0.3, 0.022, 4, 22), rimM);
+      rim.rotation.x = Math.PI / 2;
+      const boss = new THREE.Mesh(new THREE.SphereGeometry(0.07, 8, 6), rimM);
+      boss.position.y = 0.03;
+      sg.add(disc); sg.add(rim); sg.add(boss);
+      rig.shield = sg;
+      rig.meshes.push(disc, rim, boss);
+    }
     if (cuts) { cuts.prepare(rig.meshes); rig.cut = { hidden: [] }; }
     let blob = null;
     if (blobGeo) {
@@ -265,6 +283,7 @@ export function createCombat(THREE, ctx) {
       // v13: fases. group = encontro; hold = parado e visível até K.release(group); dormant = invisível até K.wake(group)
       group: spawns[i].group || null, hold: !!spawns[i].hold, dormant: !!spawns[i].dormant, key: !!spawns[i].key,
       kickedAt: -1e9,
+      shield: !!rig.shield, //  v15: escudo na mão (cai com o chute)
     });
   }
   const LCTX = { screenRight: { x: 1, z: 0 }, screenUp: { x: 0, z: 1 }, moveScale: 1, lunge: 0 };
@@ -623,6 +642,17 @@ export function createCombat(THREE, ctx) {
     const px = e.x + fx * 0.35, pz = e.z + fz * 0.35, py = 1.25;
     const st = HS.strikes[kind] || HS.strikes[0];
     const heavy = stp === 2 || (st.heavy && stp >= 1);
+    // v15: escudo de frente segura qualquer golpe de espada (até o forte): a lâmina quica e sai faísca
+    if (e.shield && !st.spin && e.state !== 'stagger' && (Math.sin(e.face) * fx + Math.cos(e.face) * fz) > 0.1) {
+      e.face = Math.atan2(dx, dz); e.loco.setFace(e.face);
+      e.slash.parry(); e.slash.deflect(false, fx, fz);
+      if (attacker !== e) { e.state = 'block'; e.t = 0; }
+      burst(px, py, pz, 16, 1.0, true);
+      clashMark(px, py, pz, 0.7);
+      onClash(px, py, pz, 0.4, -fx, -fz, null);
+      ev('escudo', e.i);
+      return;
+    }
     const canBlock = (e.state === 'circle' || e.state === 'recover' || e.state === 'approach' || e.state === 'block' || e.state === 'retreat') && !heavy;
     if (canBlock && !st.spin && stp !== 3) {
       // o agressivo às vezes prende a lâmina de propósito (choque); senão pode defender
@@ -775,6 +805,15 @@ export function createCombat(THREE, ctx) {
     e.riposteAt = -1;
     e.kickedAt = now;
     e.flashT = 0.08;
+    if (e.shield) {
+      // v15: o chute arranca o escudo
+      e.shield = false;
+      const R = e.rig;
+      e.root.updateMatrixWorld(true);
+      if (cuts) cuts.sever(R.shield, { x: -gx * 2.2 - gz * 0.8, y: 2.6, z: -gz * 2.2 + gx * 0.8 }, 9, R.cut);
+      else R.shield.visible = false;
+      ev('escudo-caiu', e.i);
+    }
     e.slash.stagger(gx, gz, e.face, P.staggerT * 1.3);
     e.state = 'stagger'; e.t = 0;
     e.counterHint = 8; // corte alto
@@ -1351,7 +1390,14 @@ export function createCombat(THREE, ctx) {
   }
   function aimUpdate(e, dt) {
     stanceMove(e, dt, 0, 0, e.locked ? 0 : 6);
-    if (!e.locked) {
+    if (e.scripted) {
+      // v15: tiro com roteiro (a fase escolhe o alvo, por exemplo um barril): mira vai até ele e sempre dispara
+      const k = 1 - Math.exp(-P.aimFollow * 1.6 * dt), q = e.scripted;
+      if (!e.locked) {
+        e.aim.x += (q.x - e.aim.x) * k; e.aim.y += (q.y - e.aim.y) * k; e.aim.z += (q.z - e.aim.z) * k;
+        if (e.t >= e.aimDur) { e.aim.set(q.x, q.y, q.z); lockShot(e); e.miss = false; }
+      } else if (e.t >= e.lockAt + P.panT) { e.scripted = null; shoot(e); return; }
+    } else if (!e.locked) {
       const k = 1 - Math.exp(-P.aimFollow * dt);
       e.aim.x += (hx - e.aim.x) * k; e.aim.z += (hz - e.aim.z) * k; e.aim.y = 1.25;
       if (e.t >= e.aimDur) {
@@ -2007,7 +2053,7 @@ export function createCombat(THREE, ctx) {
   };
 
   // círculos de colisão dos inimigos vivos para o game: [[x, z, r], ...] (mesmo array, sem alocar)
-  const circ = enemies.map(() => [0, 0, P.bodyR]);
+  const circ = enemies.map(() => [0, 0, P.bodyR, 1.75]);
   const circOut = [];
   K.circles = function () {
     circOut.length = 0;
@@ -2023,7 +2069,7 @@ export function createCombat(THREE, ctx) {
   // volta um guarda ao spawn, inteiro (letras aparecendo no lugar)
   function revive(e) {
       e.alive = true; e.hp = P.hp; e.x = e.spawn.x; e.z = e.spawn.z; e.state = 'idle'; e.t = 0;
-      e.vx = 0; e.vz = 0; e.hot = false; e.pending = false; e.flashT = 0; e.blockRow = 0; e.dIdx = 0; e.riposteAt = -1;
+      e.vx = 0; e.vz = 0; e.hot = false; e.pending = false; e.flashT = 0; e.blockRow = 0; e.dIdx = 0; e.riposteAt = -1; e.scripted = null;
       e.R = e.Rgoal = e.musket ? P.mDist : e.T.ring[0] + (e.T.ring[1] - e.T.ring[0]) * ((e.i * 0.37) % 1);
       if (e.musket) { e.loaded = true; e.reloadLeft = 0; e.locked = false; e.recoil = 0; e.mp.init = false; e.mp.w = 0; e.M.rod.visible = false; }
       e.slash.clear();
@@ -2041,6 +2087,8 @@ export function createCombat(THREE, ctx) {
         spark(e.x + Math.cos(a) * 0.4, 0.2 + rnd() * 1.6, e.z + Math.sin(a) * 0.4, 0, 0.4, 0, 0.6, 0.22, 0.7, 0.75, 0.85, LET[(rnd() * LET.length) | 0], 0);
       }
       e.kickedAt = -1e9;
+      e.shield = !!e.rig.shield;
+      if (e.rig.shield) e.rig.shield.visible = true;
   }
   function calm() {
     if (bindE) releaseBind();
@@ -2088,6 +2136,43 @@ export function createCombat(THREE, ctx) {
       revive(e);
     }
     calm();
+  };
+  // v15: o herói caiu de cima (pulo do alto) em cima ou bem perto de um guarda: derruba num golpe só
+  // (resposta com a cabeça rachada). Devolve o guarda derrubado ou null.
+  // v15: tiro com roteiro: o escopeteiro i mira no ponto q por dur segundos e dispara (sem falhar)
+  K.scriptShot = function (i, q, dur) {
+    const e = enemies[i];
+    if (!e || !e.musket || !e.alive || e.dormant) return false;
+    if (musketE && musketE !== e) return false;
+    musketE = e;
+    e.loaded = true; e.scripted = { x: q.x, y: q.y, z: q.z };
+    e.state = 'aim'; e.t = 0; e.aimDur = dur || 1; e.locked = false; e.aimClock = 0; e.aimN = 0;
+    e.aim.set(e.x + Math.sin(e.face) * 3, 1.25, e.z + Math.cos(e.face) * 3);
+    ev('mira', e.i, 'roteiro');
+    return true;
+  };
+  // v15: segura de novo um guarda (fica parado onde está até release)
+  K.halt = function (i) {
+    const e = enemies[i];
+    if (!e || !e.alive || e.dormant || e.hold || attacker === e || musketE === e) return false;
+    if (e.state !== 'idle' && e.state !== 'approach' && e.state !== 'return' && e.state !== 'circle') return false;
+    e.hold = true; e.state = 'idle'; e.t = 0;
+    return true;
+  };
+  K.takedown = function (x, z, r) {
+    let best = null, bd = r || 1.4;
+    for (const e of enemies) {
+      if (!e.alive || e.state === 'gone' || e.state === 'down' || e.dormant) continue;
+      const d = Math.hypot(e.x - x, e.z - z);
+      if (d < bd) { bd = d; best = e; }
+    }
+    if (!best) return null;
+    best.hold = false;
+    best.kickedAt = now;
+    if (best.shield) { best.shield = false; if (best.rig.shield) best.rig.shield.visible = false; }
+    killEnemy(best, true, 1, { x, z });
+    ev('de-cima', best.i);
+    return best;
   };
   K.left = function (g) { let n = 0; for (const e of enemies) if (e.group === g && e.alive) n++; return n; };
   K.sleeping = function (g) { for (const e of enemies) if (e.group === g && (e.dormant || e.hold)) return true; return false; };

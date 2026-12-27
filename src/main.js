@@ -7,6 +7,7 @@ import '@fontsource/jetbrains-mono/latin-800.css';
 import './style.css';
 import { createGame } from './game.js';
 import { createAsciiPipeline } from './ascii/pipeline.js';
+import { createAudio } from './audio.js';
 
 const $ = (i) => document.getElementById(i);
 const msg = $('msg');
@@ -72,6 +73,15 @@ function drawHud() {
 opt.onEnemyDown = (f) => { hud.down = f.down; drawHud(); };
 opt.onHeroHit = (f) => { hud.taken = f.taken; drawHud(); vib(40); };
 opt.onClash = (s) => vib(10 + 30 * s);
+// v15: som feito na hora (Web Audio). O navegador só deixa tocar depois do primeiro toque ou tecla.
+const audio = createAudio();
+let sndOn = true;
+try { sndOn = localStorage.getItem('zorro.som') !== '0' && params.get('som') !== '0'; } catch (e) { /* sem storage */ }
+audio.setMuted(!sndOn);
+opt.onSound = (n, k) => audio.play(n, k);
+const unlockAudio = () => audio.unlock();
+addEventListener('pointerdown', unlockAudio, { capture: true, passive: true });
+addEventListener('keydown', unlockAudio, { capture: true });
 const game = createGame(opt);
 if (params.get('debug') === '1') window.game = game; // v11: ?debug=1 deixa o jogo no console (game.blast.explode...)
 // v14: ?nitido=0 volta a imagem de antes (letra pequena, chão cheio, sem contorno) para comparar
@@ -198,6 +208,13 @@ press('slash', () => game.slash());
 $('zin').addEventListener('click', () => game.zoomBy(1.2));
 $('zout').addEventListener('click', () => game.zoomBy(1 / 1.2));
 $('fx').addEventListener('click', () => setFx(!fxOn));
+$('snd').setAttribute('aria-pressed', sndOn ? 'true' : 'false');
+$('snd').addEventListener('click', () => {
+  sndOn = !sndOn;
+  audio.unlock(); audio.setMuted(!sndOn);
+  $('snd').setAttribute('aria-pressed', sndOn ? 'true' : 'false');
+  try { localStorage.setItem('zorro.som', sndOn ? '1' : '0'); } catch (e) { /* sem storage */ }
+});
 $('full').addEventListener('click', async () => {
   try {
     if (document.fullscreenElement) await document.exitFullscreen();
@@ -219,20 +236,11 @@ let fpsAcc = 0, fpsN = 0;
 const mountEl = $('mount'), mountLbl = mountEl.querySelector('small');
 const rotEl = $('rot');
 // ---------- v13: HUD da fase (vida, seta, dicas, título, derrota, fim) ----------
-const lifeEl = $('life'), goalEl = $('goal'), tipEl = $('tip'), titleEl = $('title'), fadeEl = $('fade'), endEl = $('end');
-const K_ = isCoarse ? { def: 'defender', gol: 'golpe', chu: 'chute', esq: 'esquiva', pul: 'pular', acao: 'o botão de ação' }
-  : { def: 'defender (K)', gol: 'golpe (J)', chu: 'chute (F)', esq: 'esquiva (L)', pul: 'pular (espaço)', acao: 'ação (E)' };
-const TIPS = {
-  rua: ['O ! em cima do guarda avisa o golpe: segure {def} quando ele ficar branco', 'Logo depois de defender, {gol} responde na hora', '{chu} desequilibra o guarda: chute e corte em seguida'],
-  corda: ['Uma corda desce do terraço da casa: vá até a estaca e use {acao}'],
-  telhados: ['Lá em cima a espada fica na bainha. Pule ({pul}) para o telhado da casa ao lado e segure na beirada', 'Depois desça para a praça, onde estão os guardas'],
-  praca: ['Dois guardas. O ~ é finta: espere o branco para defender', 'O - - > é estocada: {esq} para o lado e responda'],
-  escopeta: ['A linha pontilhada é a mira da escopeta: saia dela ou use {esq} no tiro', 'Um golpe num barril perto dele faz o barril explodir'],
-  jaula: ['O último guarda tem a chave da jaula', 'Segure {acao} na jaula para abrir'],
-  fuga: ['O sino tocou e vêm reforços. Use {acao} para assobiar e chamar o cavalo', 'Monte e saia a galope pelo portão'],
-};
-const fillTip = (t) => t.replace(/\{(\w+)\}/g, (m, k) => K_[k] || m);
-const tipSt = { stage: null, i: 0, t: 0, lines: null };
+const lifeEl = $('life'), goalEl = $('goal'), titleEl = $('title'), fadeEl = $('fade'), endEl = $('end');
+// v15: sem caixa de dica; o botão da vez pulsa (a fase diz qual: 'defesa' | 'golpe' | 'chute')
+const PULSE_BTN = { defesa: $('parry'), golpe: $('slash'), chute: $('kick') };
+let pulseOn = null;
+const seenCtx = new Set();
 let lastHp = -1, endShown = false, endT = 0;
 const vGoal = new THREE.Vector3();
 function phaseHud(dt) {
@@ -253,23 +261,11 @@ function phaseHud(dt) {
   const hold = game.context === 'soltar';
   mountEl.classList.toggle('hold', hold);
   if (hold) mountEl.style.setProperty('--hold', P.cageHold.toFixed(3));
-  // dica do trecho: cada linha fica 6,5 s, depois some (uma vez por trecho)
-  let st = P.stage;
-  if (st === 'telhados' && P._debug.seen.house1) st = 'telhados2';
-  if (st === 'jaula' && P._debug.clear.jaula) st = 'jaula2';
-  if (st !== tipSt.stage) {
-    tipSt.stage = st; tipSt.i = 0; tipSt.t = 0;
-    const base = st === 'telhados2' ? TIPS.telhados.slice(1) : st === 'jaula2' ? TIPS.jaula.slice(1) : st === 'jaula' ? TIPS.jaula.slice(0, 1) : TIPS[st];
-    tipSt.lines = base || null;
-    if (tipSt.lines) { tipEl.textContent = fillTip(tipSt.lines[0]); tipEl.hidden = false; tipEl.classList.remove('off'); }
-    else tipEl.classList.add('off');
-  } else if (tipSt.lines) {
-    tipSt.t += dt;
-    if (tipSt.t > 6.5) {
-      tipSt.t = 0; tipSt.i++;
-      if (tipSt.i < tipSt.lines.length) tipEl.textContent = fillTip(tipSt.lines[tipSt.i]);
-      else { tipEl.classList.add('off'); tipSt.lines = null; }
-    }
+  // botão que ensina pulsando
+  if (P.pulse !== pulseOn) {
+    if (pulseOn && PULSE_BTN[pulseOn]) PULSE_BTN[pulseOn].classList.remove('teach');
+    pulseOn = P.pulse;
+    if (pulseOn && PULSE_BTN[pulseOn]) { PULSE_BTN[pulseOn].classList.add('teach'); vib(18); }
   }
   // seta na borda da tela quando o objetivo está fora do quadro
   const o = P.objective;
@@ -295,7 +291,7 @@ function phaseHud(dt) {
       const t = Math.round(P.done.time), mm = Math.floor(t / 60), ss = String(t % 60).padStart(2, '0');
       $('endStats').innerHTML = 'tempo ' + mm + ':' + ss + '<br>aparadas ' + P.done.parries + (P.done.deaths ? '<br>quedas ' + P.done.deaths : '');
       endEl.hidden = false;
-      tipEl.classList.add('off');
+      audio.play('fim', 1);
     }
   }
 }
@@ -320,7 +316,13 @@ function frame(now) {
   const ctx = game.context;
   const showMount = !!ctx;
   if (mountEl.hidden === showMount) mountEl.hidden = !showMount;
-  if (showMount && mountLbl.textContent !== ctx) mountLbl.textContent = ctx;
+  if (showMount && mountLbl.textContent !== ctx) {
+    mountLbl.textContent = ctx;
+    // v15: a primeira vez que cada ação aparece, o botão pulsa um pouco (no lugar da dica escrita)
+    if (P1 && !seenCtx.has(ctx)) { seenCtx.add(ctx); mountEl.classList.remove('new'); void mountEl.offsetWidth; mountEl.classList.add('new'); }
+  }
+  // v15: chuva, fogo e galope
+  { const fi = game.frameInfo(); audio.setLoops(portrait ? { rain: 0, fire: 0, gallop: 0 } : fi.loops, dt); }
   if (P1) phaseHud(dt);
   // v8: barra de postura (só na luta, quando não está cheia), golpe pulsando no choque, vibração na guarda quebrada
   const d = game.duel;

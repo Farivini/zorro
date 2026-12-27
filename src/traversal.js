@@ -148,7 +148,7 @@ export function createTraversal(THREE, world, opts = {}) {
     let best = -1, bestD = 1e9, bnx = 0, bnz = 0, bx = 0, bz = 0;
     for (let i = 0; i < platforms.length; i++) {
       const q = platforms[i];
-      if (q.y < P.grabMinY) continue;
+      if (q.y < P.grabMinY || q.noGrab) continue; // v15: noGrab = só se chega por cima (tábua, carroça)
       if (chest < q.y - P.grabBelow || chest > q.y + P.grabAbove) continue;
       const mg = P.grabMargin;
       // quatro faces: distância do pé até a face, do lado de fora

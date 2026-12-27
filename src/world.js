@@ -39,6 +39,7 @@
 //            { id, type, mat, hp, hp0, rot, col, broken, parts: [{ role, geo }],
 //              circles (refs em solidCircles), boxes ([{ wall, plat, circles }]), deps, support, i0, i1, obb }
 //   shotBoxes: [{ x, y, z, hx, hy, hz, c, s, kind }] caixas giradas (casarão, torre) para o raio do tiro
+//   kegSpots: [{ x, z, rot }]           v11: onde ficam os barris de pólvora
 
 export function buildWorld(ctx) {
   const { THREE, scene, layer, addLight } = ctx;
@@ -975,6 +976,12 @@ export function buildWorld(ctx) {
   const ph = P(6.5, 6.5);
   const horseSpawn = { x: ph.x, z: ph.z, face: Math.atan2(-U.x, -U.z) };
   const enemySpawns = [P(-1.0, 7.0), P(3.0, 8.5), P(-5.0, 6.0), P(1.5, 4.2), P(5.5, 9.0)].map((p) => ({ x: p.x, z: p.z }));
+  // v11: barris de pólvora (fx/kegs.js): dois juntos na cerca da praça (cadeia, quebram a cerca) e um junto da
+  // pilha de caixotes na frente do casarão. Longe da boca da rua (onde o herói começa) e dos caixotes da casa 1.
+  const kegSpots = [
+    { x: -1.95, z: 7.25, rot: 0.4 }, { x: 0.05, z: 6.75, rot: 1.9 },
+    { x: P(7.9, 1.5).x, z: P(7.9, 1.5).z, rot: 2.6 },
+  ];
 
   // v11: volumes para o tiro (raio) além de walls: corpo do casarão e torre (caixas giradas)
   const obbST = (s0, s1, t0, t1, y1, kind) => {
@@ -987,5 +994,5 @@ export function buildWorld(ctx) {
   ];
   const breakables = { mesh: propsMesh, list: props, material: propM };
 
-  return { circles, solidCircles, limit, bounds, platforms, walls, spawn, horseSpawn, enemySpawns, houses, breakables, shotBoxes };
+  return { circles, solidCircles, limit, bounds, platforms, walls, spawn, horseSpawn, enemySpawns, houses, breakables, shotBoxes, kegSpots };
 }

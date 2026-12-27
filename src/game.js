@@ -15,6 +15,7 @@ import { createCombat } from './combat/combat.js';
 import { createWeather } from './weather.js';
 import { createCuts } from './fx/cuts.js';
 import { createBlast } from './fx/blast.js';
+import { createKegs } from './fx/kegs.js';
 import { LAYER_ENV, LAYER_OCC } from './ascii/pipeline.js';
 
 // v2: uHDR liga o brilho (bloom) do pós-processamento. Com uHDR = 0 a
@@ -450,14 +451,26 @@ export function createGame(opt) {
 
   // o herói começa na praça: só os pontos longe dele viram guardas (eles acordam quando ele chega perto)
   const START = world.spawn ? { x: world.spawn.x, z: world.spawn.z } : { x: 1.6, z: 3.2 };
-  const enemySpawns = opt.enemies === false ? [] : (world.enemySpawns || []).filter((p) => Math.hypot(p.x - START.x, p.z - START.z) > 6.5);
+  const enemySpawns = opt.enemies === false ? [] : opt.spawns ? opt.spawns.slice() : // opt.spawns: só testes
+    (world.enemySpawns || []).filter((p) => Math.hypot(p.x - START.x, p.z - START.z) > 6.5);
+  // v11: o guarda mais longe da boca da rua leva escopeta (sem explosões, ?explosoes=0, fica tudo como na v10)
+  const gunsOn = opt.explosions !== false && opt.muskets !== false;
+  if (!gunsOn) for (let i = 0; i < enemySpawns.length; i++) if (enemySpawns[i].musket) enemySpawns[i] = { x: enemySpawns[i].x, z: enemySpawns[i].z };
+  if (gunsOn && enemySpawns.length && !opt.spawns) {
+    let far = 0;
+    for (let i = 1; i < enemySpawns.length; i++) {
+      if (Math.hypot(enemySpawns[i].x - START.x, enemySpawns[i].z - START.z) > Math.hypot(enemySpawns[far].x - START.x, enemySpawns[far].z - START.z)) far = i;
+    }
+    enemySpawns[far] = { x: enemySpawns[far].x, z: enemySpawns[far].z, musket: true };
+  }
   const fightStats = { down: 0, taken: 0, parries: 0 };
   const combat = createCombat(THREE, {
     scene, mat, C, createRig, createLocomotion, createSlash,
     hero: { rig, slash: slashA, getPos: () => ({ x: state.x, z: state.z }), getFace: () => state.face },
     spawns: enemySpawns, emit, glyphs: GL, cuts: opt.cuts === false ? null : cuts,
     screenRight, screenUp, circles: world.circles, bounds: world.bounds, envLayer: LAYER_ENV,
-    params: { aggro: 6.5 },
+    params: Object.assign({ aggro: 6.5 }, opt.combatParams || {}),
+    onEvent: opt.onCombatEvent || null, // só testes
     onHeroHit(dmg, from) {
       fightStats.taken += dmg;
       state.shake = 0.12; state.pushX = -(from ? from.x : 0); state.pushZ = -(from ? from.z : 0);
@@ -507,8 +520,45 @@ export function createGame(opt) {
       if (slow) state.slow = Math.max(state.slow, slow);
     },
   });
-  // guardas no raio caem ou cambaleiam (a parte do herói e dos barris entra depois)
-  blast.onBlast = (info) => { combat.blast(info.x, info.z, info.radius, info.power); };
+  // ---------- v11 (parte 2): barris de pólvora e escopeta ----------
+  const kegs = createKegs(THREE, {
+    scene, world, blast, cuts: debris, emit, GL, atlas: atlasInfo, uPx: pMat.uniforms.uPx, envLayer: LAYER_ENV, occLayer: LAYER_OCC,
+    groundY: (x, z, maxY) => trav.groundY(x, z, maxY),
+    spots: gunsOn && opt.kegs !== false ? world.kegSpots || [] : [], enabled: gunsOn,
+    onEvent: opt.onKeg || null,
+  });
+  // explosão: guardas no raio caem ou cambaleiam, o herói dentro é empurrado e se machuca, rastros de pólvora acendem
+  blast.onBlast = (info) => {
+    combat.blast(info.x, info.z, info.radius, info.power);
+    if (info.hero) combat.heroBlast(info.hero.k, info.hero.dx, info.hero.dz);
+    kegs.blastAt(info);
+  };
+  combat.onStrike = (x, z, face, reach) => kegs.strike(x, z, face, reach);
+  combat.onReset = () => kegs.reset();
+  // raio do tiro: cenário (blast) + barris; o resultado é copiado (os dois devolvem objetos reaproveitados)
+  const RAYH = { point: new V3(), normal: new V3(), dist: 0, kind: null, prop: null, keg: null };
+  combat.fx = gunsOn ? {
+    ray(o, d, max) {
+      const h = blast.shotRay(o, d, max);
+      const kh = kegs.ray(o, d, h ? h.dist : max);
+      if (kh) { RAYH.point.copy(kh.point); RAYH.normal.copy(kh.normal); RAYH.dist = kh.dist; RAYH.kind = 'barrel'; RAYH.prop = null; RAYH.keg = kh.keg; return RAYH; }
+      if (!h) return null;
+      RAYH.point.copy(h.point); RAYH.normal.copy(h.normal); RAYH.dist = h.dist; RAYH.kind = h.kind; RAYH.prop = h.prop; RAYH.keg = null;
+      return RAYH;
+    },
+    impact(hit) {
+      if (hit.keg) { kegs.shot(hit.keg); return; }
+      blast.impact(hit.point, hit.normal, hit.kind, hit.prop);
+      if (hit.kind === 'ground') kegs.sparkAt(hit.point.x, hit.point.z);
+    },
+    shot(o, d) {
+      blast.shotSmoke(o, d);
+      blast.flashAt(o.x, o.y, o.z, 0.55, 0.75, 0.9);
+      if (0.06 >= state.shake) { const n = Math.hypot(d.x, d.z) || 1; state.shake = 0.06; state.pushX = -d.x / n; state.pushZ = -d.z / n; }
+      if (opt.onShot) opt.onShot();
+    },
+    pan(p, misfire) { blast.panPuff(p, misfire); },
+  } : null;
 
   function updateParts(dt) {
     for (let i = 0; i < MAXP; i++) {
@@ -632,6 +682,7 @@ export function createGame(opt) {
     puddles: opt.puddles === false ? [] : PUDDLES,
     rain: opt.rain, lightning: opt.lightning,
   });
+  combat.wet = !!weather.enabled; // v11: chuva molha a pólvora (escopeta falha mais)
   let ringT = 0;
   function puddleRing(x, z, power) {
     for (let i = 0; i < 12; i++) {
@@ -890,6 +941,7 @@ export function createGame(opt) {
     cuts.update(adt);
     debris.update(adt);
     blast.update(dt, adt);
+    kegs.update(dt);
     frameInfo.blast = blast.frame;
 
     // camera segue o heroi, com abertura inicial (perto -> longe)
@@ -1072,7 +1124,8 @@ export function createGame(opt) {
     get duel() { return { posture: combat.heroPosture == null ? 1 : combat.heroPosture, broken: !!combat.heroBroken, bind: !!combat.bindActive, engaged: !!combat.engaged }; },
     // v11: estragos e explosões (API em fx/blast.js)
     blast,
-    resetDamage() { blast.reset(); },
-    _debug: { parts, cuts, hero, dummy, rig, loco, slash: slashA, trav, horse, combat, travPose, weather, blast, debris, world },
+    resetDamage() { blast.reset(); kegs.reset(); },
+    kegs,
+    _debug: { parts, cuts, hero, dummy, rig, loco, slash: slashA, trav, horse, combat, travPose, weather, blast, debris, world, kegs },
   };
 }

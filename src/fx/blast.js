@@ -292,6 +292,7 @@ export function createBlast(THREE, ctx) {
     p.rise = kind === 1 ? 0.55 + rnd() * 0.5 : kind === 2 ? 0.18 : 0;
     p.gy = kind === 0 ? groundY(x, z, y + 0.3) : 0;
     L.dirty = true;
+    return p;
   }
   function updatePool(L, dt) {
     if (L.alive === 0 && !L.dirty) return;
@@ -784,6 +785,33 @@ export function createBlast(THREE, ctx) {
     }
     inBlast = false;
     return INFO;
+  };
+
+  // v11 (parte 2): tiro de escopeta. Fumaça grossa que sai da boca para a frente e fica parada 2 a 3 s
+  // (sobe bem devagar); fumacinha da caçoleta; clarão pequeno e claro (mesmo slot do clarão da explosão).
+  B.shotSmoke = function (o, d) {
+    const n = Math.hypot(d.x, d.z) || 1, ux = d.x / n, uz = d.z / n;
+    for (let i = 0; i < 9; i++) {
+      const f = i / 8, s = 0.6 + 2.6 * (1 - f) + rnd() * 0.8;
+      const p = puff(1, o.x + ux * (0.15 + f * 0.9), o.y + (rnd() - 0.5) * 0.12, o.z + uz * (0.15 + f * 0.9),
+        ux * s + (rnd() - 0.5) * 0.5, (rnd() - 0.3) * 0.3, uz * s + (rnd() - 0.5) * 0.5,
+        2.2 + rnd() * 1.0, 0.28 + 0.1 * f, 0.85 + 0.45 * f + rnd() * 0.25, 0.24 + rnd() * 0.05, 0.9);
+      p.rise = 0.08 + rnd() * 0.12;
+    }
+  };
+  B.panPuff = function (o, misfire) {
+    const n = misfire ? 4 : 2;
+    for (let i = 0; i < n; i++) {
+      const p = puff(1, o.x, o.y + 0.05, o.z, (rnd() - 0.5) * 0.4, 0.3 + rnd() * 0.3, (rnd() - 0.5) * 0.4,
+        misfire ? 1.6 + rnd() * 0.6 : 0.9 + rnd() * 0.4, 0.12, misfire ? 0.5 + rnd() * 0.15 : 0.32, 0.26, 0.85);
+      p.rise = 0.25;
+    }
+  };
+  B.flashAt = function (x, y, z, r, s, k) {
+    if (fT < P.flashT + P.fadeT && B.frame.s > s) return; // não apaga uma explosão acontecendo
+    fT = 0; lT = 0; fR = r; fP = s; lK = k;
+    B.frame.x = x; B.frame.y = y; B.frame.z = z;
+    B.light.x = x; B.light.y = y; B.light.z = z; B.light.r = r * 4;
   };
 
   // marca solta (type 1 cratera, 2 queimado, 3 cratera com tijolo)

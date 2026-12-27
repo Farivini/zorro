@@ -168,8 +168,8 @@ export function createCombat(THREE, ctx) {
   const cE = C * 0.75;
   const mk = (key, o) => cache['m:' + key] || (cache['m:' + key] = ctx.mat(o));
   // lâmina no aviso (laranja) e na janela de aparar (quase branca): um material para todos (só um ataca por vez)
-  const warnM = mk('bladeWarn', { cell: 0.05, baseCol: [1.0, 0.6, 0.25], emi: [0.95, 0.42, 0.08], fill: 0.45, glow: 1.2 });
-  const hotM = mk('bladeHot', { cell: 0.05, baseCol: [1.0, 0.9, 0.7], emi: [1.25, 0.95, 0.55], fill: 0.6, glow: 2.0 });
+  const warnM = mk('bladeWarn', { cell: 0.05, baseCol: [1.0, 0.6, 0.25], emi: [0.95, 0.42, 0.08], fill: 0.45, glow: 1.2, glyph: 'bar' });
+  const hotM = mk('bladeHot', { cell: 0.05, baseCol: [1.0, 0.9, 0.7], emi: [1.25, 0.95, 0.55], fill: 0.6, glow: 2.0, glyph: 'bar' });
   // clarão de quem levou golpe (troca o casaco por 0.1 s)
   const flashM = mk('flash', { cell: cE, baseCol: [1.0, 0.75, 0.5], emi: [0.95, 0.6, 0.3], fill: 0.2, double: true });
 
@@ -563,7 +563,7 @@ export function createCombat(THREE, ctx) {
         e.state = 'block'; e.t = 0;
         burst(px, py + 0.15, pz, 10, 0.7, true);
         clashMark(px, py + 0.15, pz, 0.5);
-        onClash(px, py + 0.15, pz, 0.25);
+        onClash(px, py + 0.15, pz, 0.25, -fx, -fz, null);
         ev('inimigo-defende', e.i);
         // troca de golpes: defendeu e responde logo (aviso curto)
         if (!attacker && !bindE && rnd() < e.T.riposte) e.riposteAt = now + 0.22;
@@ -584,8 +584,8 @@ export function createCombat(THREE, ctx) {
       killEnemy(e, false, v);
       return;
     }
-    onClash(px, py, pz, heavy ? 0.6 : 0.45);
-    e.slash.hitReact(fx, fz, e.face, heavy ? 1.3 : 1);
+    onClash(px, py, pz, heavy ? 0.6 : 0.45, -fx, -fz, e.root);
+    e.slash.hitReact(fx, fz, e.face, heavy ? 1.3 : 1, kind);
     e.state = 'hit'; e.t = 0;
     ev('acerto', e.i, e.hp);
   }
@@ -651,7 +651,7 @@ export function createCombat(THREE, ctx) {
     K.alive--;
     burst(px, 1.3, pz, counter ? 44 : 32, counter ? 1.6 : 1.3, counter);
     // finalização: resposta ou ÚLTIMO inimigo = câmera lenta curta no game (força 1)
-    onClash(px, 1.3, pz, counter || K.alive <= 0 ? 1.0 : 0.7);
+    onClash(px, 1.3, pz, counter || K.alive <= 0 ? 1.0 : 0.7, -fx, -fz, e.root);
     onEnemyDown(e.i);
     ev(counter ? 'derrubou-contra' : 'derrubou', e.i, DEATH[variant]);
   }
@@ -839,12 +839,12 @@ export function createCombat(THREE, ctx) {
       if (last) endAttack(e, 0.2);
       return !last;
     }
-    HS.hitReact(fx, fz, hface, 1);
+    HS.hitReact(fx, fz, hface, 1, e.atk);
     faceGoal = null;
     endAttack(e, 0.7);
     burst(hx + fx * 0.2, 1.3, hz + fz * 0.2, 18, 1.0, false);
     if (cuts) { cutCol.setRGB(0.82, 0.82, 0.86); cuts.chip(hx + fx * 0.15, 1.3, hz + fz * 0.15, 7, -fx, -fz, 0.8, cutCol, 0.15); }
-    onClash(hx, 1.3, hz, 0.5);
+    onClash(hx, 1.3, hz, 0.5, -fx, -fz, null);
     hitDir.x = fx; hitDir.z = fz;
     onHeroHit(P.heroDmg, hitDir);
     ev('herói-levou', e.i, e.atk);
@@ -1202,6 +1202,32 @@ export function createCombat(THREE, ctx) {
   }
 
   // ---------- quadro ----------
+  // v10: LINHA DA APARADA (só pose). O herói apara na linha do golpe que vem (o da finta é o golpe de verdade
+  // que vem depois; no duplo, o 2º golpe); cada inimigo apara na linha do golpe atual do herói.
+  //   golpe (índice em slash.strikes) -> linha: diagonal/subida/resposta-diagonal 'dentro' (vem pela esquerda
+  //   de quem defende), revés/giro 'fora', estocadas 'baixo', cortes de cima 'cima'.
+  const LINE_OF = ['dentro', 'fora', 'dentro', 'dentro', 'baixo', 'fora', 'cima', 'baixo', 'cima'];
+  function parryLines() {
+    const a = attacker;
+    HS.parryLine = a ? LINE_OF[a.atk === 'duplo' && (a.seqI === 1 || a.pending) ? a.seq1 : a.seq0] || null : null;
+    const ln = HS.active && HS.strikeIndex >= 0 ? LINE_OF[HS.strikeIndex] || null : null;
+    for (const e of enemies) e.slash.parryLine = ln;
+  }
+  // v10: EN GARDE do herói na luta (só pose): a postura do slash por cima do andar. Some correndo; andando,
+  // as pernas ficam com a locomoção (stanceLegs 0); parado, a base do en garde (peso no pé de trás).
+  let gHx = 0, gHz = 0, gSp = 0, gInit = false;
+  const sstep = (x) => { const u = clamp(x, 0, 1); return u * u * (3 - 2 * u); };
+  function heroEnGarde(dt) {
+    if (!gInit) { gInit = true; gHx = hx; gHz = hz; }
+    const sp = Math.min(12, Math.hypot(hx - gHx, hz - gHz) / dt);
+    gHx = hx; gHz = hz;
+    gSp += (sp - gSp) * (1 - Math.exp(-10 * dt));
+    const on = engaged && heroOk && K.alive > 0;
+    HS.setStance(on ? 1 - sstep((gSp - 2.2) / 1.8) : 0, 0, 0);
+    HS.stanceLegs = 1 - sstep((gSp - 0.15) / 0.5);
+    HS.stanceTiming = false; // o en garde do herói não entra na conta de tempo do golpe (fica igual à v9)
+  }
+
   K.update = function (dt, input, hi) {
     if (!(dt > 0)) return;
     dt = Math.min(dt, 0.1);
@@ -1233,6 +1259,8 @@ export function createCombat(THREE, ctx) {
       }
     }
 
+    parryLines();
+    heroEnGarde(dt);
     heroInput(input);
     if (HS.hits !== heroHitsSeen) { heroHitsSeen = HS.hits; heroContact(HS.hitKind, HS.hitStep); }
     // resposta acabou (ou foi cancelada) sem acertar: solta o alvo para ele sair do cambaleio
@@ -1333,6 +1361,7 @@ export function createCombat(THREE, ctx) {
 
   K.reset = function () {
     if (bindE) releaseBind();
+    gInit = false;
     for (const e of enemies) {
       e.alive = true; e.hp = P.hp; e.x = e.spawn.x; e.z = e.spawn.z; e.state = 'idle'; e.t = 0;
       e.vx = 0; e.vz = 0; e.hot = false; e.pending = false; e.flashT = 0; e.blockRow = 0; e.dIdx = 0; e.riposteAt = -1;

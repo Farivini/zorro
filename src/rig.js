@@ -20,6 +20,34 @@
 // v5: opts opcional. Sem opts (ou sem opts.look) sai o herói EXATAMENTE como
 // antes. Com opts.look sai um guarda da vila (inimigo), com as mesmas juntas
 // e convenções, menos malhas e materiais compartilhados via opts.matCache.
+// v10: lâmina de verdade. Seção em losango (fio dos dois lados, nervura no meio),
+// largura que afina devagar e fecha numa ponta. y vai de 0 (forte, junto da guarda)
+// até -len (ponta). Faces planas (não indexada) para o shader de letras ver uma
+// normal por face. x/z deslocados em cell/2 para a lâmina cair numa coluna de
+// células (a malha compensa). curve: desvio da ponta para +z (sabre); 0 = reta.
+export function bladeGeometry(THREE, len, w0, t0, cell, curve, prof) {
+  const seg = 10;
+  const g = new THREE.CylinderGeometry(1, 1, len, 4, seg, false);
+  g.translate(0, -len / 2, 0);
+  const p = g.attributes.position;
+  const wAt = prof || ((s) => (s < 0.62 ? 1 - 0.3 * (s / 0.62) : 0.7 * Math.pow(Math.max(0, 1 - (s - 0.62) / 0.38), 0.85)));
+  for (let i = 0; i < p.count; i++) {
+    const y = p.getY(i);
+    const s = Math.min(1, Math.max(0, -y / len));
+    const k = wAt(s);
+    // cilindro de 4 lados: cantos em ±x e ±z -> losango largo em x, fino em z
+    let x = p.getX(i) * (w0 / 2) * k;
+    let z = p.getZ(i) * (t0 / 2) * Math.max(k, 0.35);
+    if (s >= 0.999) { x = 0; z = 0; }
+    z += (curve || 0) * s * s;
+    p.setXYZ(i, x + cell / 2, y, z + cell / 2);
+  }
+  const ng = g.toNonIndexed();
+  ng.computeVertexNormals();
+  ng.computeBoundingBox();
+  return ng;
+}
+
 export function createRig(THREE, mat, C, opts) {
   if (opts && opts.look) return createLookRig(THREE, mat, C, opts);
   const G = () => new THREE.Group();
@@ -78,7 +106,8 @@ export function createRig(THREE, mat, C, opts) {
   // v6: é a cor do herói contra um mundo apagado: saturada de propósito (sat > 1 reforça a cor)
   const warmM = mat({ cell: CW, baseCol: [1.0, 0.42, 0.08], emi: [0.55, 0.17, 0.02], fill: 0.14, noise: 0.3, double: true, sat: 1.5 });
   // lâmina (game.js acende no corte via uGlow)
-  const bladeM = mat({ cell: 0.05, baseCol: [0.9, 0.95, 1.1], emi: [0.5, 0.53, 0.6], fill: 0.4 });
+  // v10: lâmina clara com um traço '|' no meio (a letra não deita nem vira outra quando a espada gira)
+  const bladeM = mat({ cell: 0.05, baseCol: [0.9, 0.95, 1.1], emi: [0.85, 0.87, 0.95], fill: 0.32, glyph: 'bar' });
 
   const rig = { rest: { pelvisY: 0.95, hatX: -0.08 } };
   rig.bladeMat = bladeM;
@@ -196,17 +225,33 @@ export function createRig(THREE, mat, C, opts) {
   // ---------- espada no pulso direito: lâmina ao longo de -y ----------
   const sword = (rig.sword = G());
   rig.wristR.add(sword);
-  add(sword, new THREE.BoxGeometry(0.045, 0.15, 0.045), bootM, 0, -0.04, 0);
+  // v10: espada própria (ropera). Pomo claro, punho escuro, concha laranja menor,
+  // gavilanes retos e claros cruzando a concha, arco de mão fino, lâmina em losango com ponta.
+  const steelM = mat({ cell: 0.03, baseCol: [0.85, 0.86, 0.9], emi: [0.62, 0.63, 0.68], fill: 0.45 });
+  add(sword, new THREE.CylinderGeometry(0.02, 0.022, 0.13, 6), bootM, 0, -0.035, 0); // punho
+  add(sword, new THREE.SphereGeometry(0.03, 8, 6), steelM, 0, 0.045, 0); // pomo
   // guarda em concha: meia esfera com a cúpula virada para a lâmina
   {
-    const g = new THREE.SphereGeometry(0.06, 12, 5, 0, Math.PI * 2, 0, Math.PI / 2);
+    const g = new THREE.SphereGeometry(0.05, 12, 5, 0, Math.PI * 2, 0, Math.PI / 2);
     g.rotateX(Math.PI);
     add(sword, g, warmM, 0, -0.1, 0);
   }
-  // lâmina com exatamente uma coluna de letras (largura = célula 0.05)
-  const bladeGeo = new THREE.BoxGeometry(0.05, 0.95, 0.022);
-  bladeGeo.translate(0.025, 0, 0);
-  add(sword, bladeGeo, bladeM, -0.025, -0.62, 0);
+  // gavilanes: barra fina atravessada com pontas engrossadas (lê como cruz mesmo de longe)
+  {
+    const QL = 0.24;
+    const g = new THREE.CylinderGeometry(0.012, 0.012, QL, 6);
+    g.rotateX(Math.PI / 2);
+    add(sword, g, steelM, 0, -0.112, 0);
+    for (const zz of [-1, 1]) add(sword, new THREE.SphereGeometry(0.018, 6, 4), steelM, 0, -0.112, (zz * QL) / 2);
+  }
+  // arco de mão: meio anel do lado dos nós dos dedos, da concha ao pomo
+  {
+    const g = new THREE.TorusGeometry(0.075, 0.008, 4, 10, Math.PI);
+    g.rotateZ(-Math.PI / 2);
+    add(sword, g, steelM, 0, -0.03, 0);
+  }
+  // lâmina: 5 cm no forte, 2,4 cm de espessura, afina e fecha na ponta (y -1.095, mesma ponta de antes)
+  add(sword, bladeGeometry(THREE, 0.95, 0.05, 0.024, 0.05, 0), bladeM, -0.025, -0.145, -0.025);
   rig.tipLocal = new THREE.Vector3(0, -1.08, 0);
 
   // ---------- pernas: calça justa + bota de cano alto ----------
@@ -288,7 +333,7 @@ function createLookRig(THREE, mat, C, opts) {
   const skinM = M('skin', { cell: cE * 0.8, baseCol: [0.78, 0.68, 0.6], emi: [0.14, 0.12, 0.1], fill: 0.1 });
   // correia cruzada e borda do chapéu: claro frio (não é o laranja do herói)
   const strapM = M('strap', { cell: 0.06, baseCol: [0.72, 0.72, 0.68], emi: [0.5, 0.5, 0.5], fill: 0.25 });
-  const bladeM = M('blade', { cell: 0.05, baseCol: [0.75, 0.78, 0.85], emi: [0.35, 0.36, 0.4], fill: 0.35 });
+  const bladeM = M('blade2', { cell: 0.05, baseCol: [0.75, 0.78, 0.85], emi: [0.5, 0.51, 0.56], fill: 0.3, glyph: 'bar' });
 
   const rig = { rest: { pelvisY: 0.95, hatX: -0.08 }, look: nm };
   rig.bladeMat = bladeM;
@@ -403,14 +448,13 @@ function createLookRig(THREE, mat, C, opts) {
   // espada do guarda: guarda reta em cruz (diferente da concha do herói)
   const sword = (rig.sword = G());
   rig.wristR.add(sword);
-  add(sword, geo('grip', () => new THREE.BoxGeometry(0.045, 0.15, 0.045)), darkM, 0, -0.04, 0);
-  add(sword, geo('cross', () => new THREE.BoxGeometry(0.05, 0.035, 0.2)), strapM, 0, -0.11, 0);
-  rig.bladeMesh = add(sword, geo('blade', () => {
-    const g = new THREE.BoxGeometry(0.05, 0.95, 0.022);
-    g.translate(0.025, 0, 0);
-    return g;
-  }), bladeM, -0.025, -0.62, 0);
-  rig.tipLocal = new THREE.Vector3(0, -1.08, 0);
+  // v10: sabre de infantaria. Punho escuro, pomo e cruz finos e claros, lâmina mais larga e levemente curva
+  add(sword, geo('grip2', () => new THREE.CylinderGeometry(0.022, 0.024, 0.14, 6)), darkM, 0, -0.04, 0);
+  add(sword, geo('pommel2', () => new THREE.SphereGeometry(0.03, 6, 5)), strapM, 0, 0.04, 0);
+  add(sword, geo('cross2', () => { const g = new THREE.CylinderGeometry(0.014, 0.014, 0.2, 6); g.rotateX(Math.PI / 2); return g; }), strapM, 0, -0.115, 0);
+  rig.bladeMesh = add(sword, geo('blade2', () => bladeGeometry(THREE, 0.95, 0.048, 0.014, 0.05, 0.05,
+    (s) => (s < 0.8 ? 1 - 0.15 * s : 0.85 * Math.pow(Math.max(0, 1 - (s - 0.8) / 0.2), 0.7)))), bladeM, -0.025, -0.145, -0.025);
+  rig.tipLocal = new THREE.Vector3(0, -1.08, 0.05);
 
   function leg(side, key) {
     const hip = G();

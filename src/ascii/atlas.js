@@ -11,7 +11,7 @@ export const CLASSES = [
   ['+', '<', '>', '='],
   ['*', 'x', 's', 'k'],
   ['#', 'S', '&', '%'],
-  ['@', 'N', 'H', '#'],
+  ['@', 'M', 'H', '#'], // v10: sem N (de lado ele lê como a letra que o herói não usa)
 ];
 export const VARIANTS = 4;
 const NAMED = { star: '*', plus: '+', tick: "'", bar: '|', tilde: '~', dot: '.', colon: ':', dash: '-', slash: '/', back: '\\', eq: '=' };

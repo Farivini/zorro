@@ -532,7 +532,7 @@ export function createCombat(THREE, ctx) {
     if (!t) t = nearestEnemy(2.2); // alguém colado fora da mira: vira para ele
     intentK = 0; intentSide = 0; intentT = now;
     // AFUNDO: ninguém perto na mira, mas alguém a 2.6–4.8 m: estocada que cobre a distância
-    if (!t && !HS.active) {
+    if (!t && !HS.active && !K.unarmed) { // v16: sem espada não há afundo (os golpes de mão são curtos)
       const far = nearestEnemy(P.lungeMax, ax, az, 0.75, P.lungeMin - 0.2);
       if (far) {
         const dx = far.x - hx, dz = far.z - hz, d = Math.hypot(dx, dz);
@@ -547,14 +547,15 @@ export function createCombat(THREE, ctx) {
       }
     }
     if (t) {
-      faceTo(t.x, t.z, 0.3);
+      // v16: de mão limpa com o guarda só atrás sai cotovelada para trás: não vira para ele
+      if (!(K.unarmed && !K.prop && enemyBehind())) faceTo(t.x, t.z, 0.3);
       const dx = t.x - hx, dz = t.z - hz, d = Math.hypot(dx, dz);
       const tx = dx / d, tz = dz / d;
       if (hasStick) {
         const rel = jx * tx + jz * tz;
         if (rel > 0.72) intentK = 1; //                                     para o inimigo: estocada
         else if (rel > -0.5) { intentK = 2; intentSide = jx * tz - jz * tx; } // de lado: corte daquele lado
-        else if (!HS.active) {
+        else if (!HS.active && !K.unarmed) {
           // para trás: corte recuando (passo atrás cortando; volta para a medida)
           const k = rnd() < 0.5 ? 1 : 0;
           HS.dashAttack(k, -tx, -tz, 0.6, 1);

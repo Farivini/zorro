@@ -649,7 +649,7 @@ export function createGame(opt) {
   // pickups: o que a fase põe no mundo { kind: 'barril' | 'escada', x, z, mesh, gone }
   const MAOS = opt.maos !== false;
   let swordDown = false, swordFly = 0;
-  const swordAt = new V3(), swordFrom = new V3(), swordVel = new V3();
+  const swordAt = new V3(), swordFrom = new V3(), swordVel = new V3(), propAt = new V3();
   const pickups = [];
   let held = null, ripaHits = 0;
   const propM = mat({ cell: 0.035, baseCol: [0.62, 0.48, 0.3], emi: [0.12, 0.09, 0.05], fill: 0.45 });
@@ -676,11 +676,11 @@ export function createGame(opt) {
   function dropProp(breakIt) {
     if (!held) return;
     const m = held === 'escada' ? ladderHeld : ripaHeld;
-    m.getWorldPosition(swordAt);
+    m.getWorldPosition(propAt); // (não mexe em swordAt: a espada no chão continua onde caiu)
     if (m.parent) m.parent.remove(m);
     if (held === 'escada') { const p = pickups.find((q) => q.kind === 'escada'); if (p) { p.gone = false; p.x = state.x + Math.sin(state.face) * 0.9; p.z = state.z + Math.cos(state.face) * 0.9; if (p.mesh) { p.mesh.visible = true; p.mesh.position.set(p.x, 0.05, p.z); p.mesh.rotation.set(Math.PI / 2, state.face, 0); } } }
     if (breakIt) {
-      for (let k = 0; k < 9; k++) emit({ x: swordAt.x, y: swordAt.y, z: swordAt.z, vx: (Math.random() - 0.5) * 3, vy: 1 + Math.random() * 2, vz: (Math.random() - 0.5) * 3, max: 0.7, size: 0.2, r: 0.75, gr: 0.6, b: 0.4, glyph: k & 1 ? GL.slash : GL.back, grav: 1 });
+      for (let k = 0; k < 9; k++) emit({ x: propAt.x, y: propAt.y, z: propAt.z, vx: (Math.random() - 0.5) * 3, vy: 1 + Math.random() * 2, vz: (Math.random() - 0.5) * 3, max: 0.7, size: 0.2, r: 0.75, gr: 0.6, b: 0.4, glyph: k & 1 ? GL.slash : GL.back, grav: 1 });
       sound('escudo', 1.2);
     }
     held = null; combat.prop = null;
@@ -737,9 +737,9 @@ export function createGame(opt) {
     for (let i = headBarrels.length - 1; i >= 0; i--) {
       const hb = headBarrels[i];
       if (hb.e.alive && hb.e.blindT > 0) continue;
-      hb.m.getWorldPosition(swordFrom);
+      hb.m.getWorldPosition(propAt);
       if (hb.m.parent) hb.m.parent.remove(hb.m);
-      for (let k = 0; k < 12; k++) emit({ x: swordFrom.x, y: swordFrom.y, z: swordFrom.z, vx: (Math.random() - 0.5) * 3, vy: 1 + Math.random() * 2, vz: (Math.random() - 0.5) * 3, max: 0.7, size: 0.2, r: 0.6, gr: 0.45, b: 0.3, glyph: k & 1 ? GL.dash : GL.bar, grav: 1 });
+      for (let k = 0; k < 12; k++) emit({ x: propAt.x, y: propAt.y, z: propAt.z, vx: (Math.random() - 0.5) * 3, vy: 1 + Math.random() * 2, vz: (Math.random() - 0.5) * 3, max: 0.7, size: 0.2, r: 0.6, gr: 0.45, b: 0.3, glyph: k & 1 ? GL.dash : GL.bar, grav: 1 });
       sound('escudo', 0.9);
       headBarrels.splice(i, 1);
     }
